@@ -1,0 +1,15 @@
+# PitGate v0.1 Locked Overfitting Firewall Policy
+# Modifying this file in a PR requires the `pm-approved-spec-change` label.
+
+policy_version: "0.1"
+
+thresholds:
+  pbo_max: 0.20
+  dsr_min: 0.95
+  bss_min: 0.0
+  ece_max: 0.03
+  abs_z_max: 1.96
+  purge_max: 0.20
+  uniqueness_min: 0.35
+  holdout_sharpe_min: 0.50
+  holdout_auc_min: 0.54

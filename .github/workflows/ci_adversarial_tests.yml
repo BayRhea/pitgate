@@ -1,0 +1,240 @@
+name: CI Adversarial Tests & Audit
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  pytest:
+    name: Pytest Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pitgate package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Run pytest
+        run: pytest -v
+
+  test-tamper-guard:
+    name: Test & Policy Tamper Guard
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tests/ and specs/audit_policy.yaml are not modified without PM label
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          base_ref = os.environ["BASE_REF"]
+          labels = set(json.loads(os.environ.get("PR_LABELS_JSON", "[]")))
+          approved_label = "pm-approved-spec-change"
+
+          diff_cmd = ["git", "diff", "--name-status", f"origin/{base_ref}...HEAD"]
+          output = subprocess.check_output(diff_cmd, text=True).strip()
+
+          protected_violations: list[str] = []
+          for line in output.splitlines():
+              if not line.strip():
+                  continue
+              parts = line.split("\t")
+              status = parts[0]
+              paths = parts[1:]
+
+              # Newly added files ('A') are allowed; modifications/deletions/renames are guarded.
+              if status == "A":
+                  continue
+
+              for path in paths:
+                  if path.startswith("tests/") or path == "specs/audit_policy.yaml":
+                      protected_violations.append(f"{status}\t{path}")
+
+          if protected_violations and approved_label not in labels:
+              print("ERROR: Protected test/policy files were modified or deleted without the required PR label.")
+              print(f"Required label: {approved_label}")
+              print("Detected changes:")
+              for item in protected_violations:
+                  print(f"  - {item}")
+              sys.exit(1)
+
+          print("test-tamper-guard passed.")
+          PY
+
+  zero-llm-ast-guard:
+    name: Zero-LLM AST Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Scan src/ and frontend/ for forbidden LLM SDK imports
+        run: |
+          python3 - <<'PY'
+          import ast
+          import re
+          import sys
+          from pathlib import Path
+
+          FORBIDDEN_PY_MODULES = {
+              "openai",
+              "anthropic",
+              "google.genai",
+              "google.generativeai",
+              "litellm",
+              "langchain",
+              "langchain_core",
+              "langchain_community",
+              "langchain_openai",
+              "langchain_anthropic",
+              "llama_index",
+              "cohere",
+              "mistralai",
+              "groq",
+              "together",
+              "replicate",
+              "vertexai",
+              "vllm",
+              "ollama",
+              "transformers",
+              "dspy",
+              "pydantic_ai",
+              "crewai",
+              "autogen",
+          }
+
+          FORBIDDEN_JS_PACKAGES = (
+              "openai",
+              "@anthropic-ai/sdk",
+              "@google/genai",
+              "@google/generative-ai",
+              "langchain",
+              "@langchain/",
+              "llamaindex",
+              "cohere-ai",
+              "@mistralai/",
+              "groq-sdk",
+              "ollama",
+              "replicate",
+              "@ai-sdk/",
+          )
+
+          JS_IMPORT_RE = re.compile(
+              r"""(?:import\s+(?:[^'"]+?\s+from\s+)?|require\s*\(\s*|import\s*\(\s*)['"]([^'"]+)['"]"""
+          )
+
+          def is_forbidden_py(mod_name: str) -> bool:
+              for forbidden in FORBIDDEN_PY_MODULES:
+                  if mod_name == forbidden or mod_name.startswith(forbidden + "."):
+                      return True
+              return False
+
+          def is_forbidden_js(pkg_name: str) -> bool:
+              for forbidden in FORBIDDEN_JS_PACKAGES:
+                  if forbidden.endswith("/"):
+                      if pkg_name.startswith(forbidden):
+                          return True
+                  elif pkg_name == forbidden or pkg_name.startswith(forbidden + "/"):
+                      return True
+              return False
+
+          violations: list[str] = []
+
+          for root_name in ("src", "frontend"):
+              root = Path(root_name)
+              if not root.exists():
+                  continue
+
+              for py_file in sorted(root.rglob("*.py")):
+                  source = py_file.read_text(encoding="utf-8")
+                  tree = ast.parse(source, filename=str(py_file))
+                  for node in ast.walk(tree):
+                      if isinstance(node, ast.Import):
+                          for alias in node.names:
+                              if is_forbidden_py(alias.name):
+                                  violations.append(f"{py_file}:{node.lineno}: import {alias.name}")
+                      elif isinstance(node, ast.ImportFrom):
+                          module = node.module or ""
+                          if is_forbidden_py(module):
+                              violations.append(f"{py_file}:{node.lineno}: from {module} import ...")
+                          else:
+                              for alias in node.names:
+                                  full = f"{module}.{alias.name}" if module else alias.name
+                                  if is_forbidden_py(full):
+                                      violations.append(f"{py_file}:{node.lineno}: from {module} import {alias.name}")
+
+              if root_name == "frontend":
+                  for ext in ("*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs", "*.cjs"):
+                      for js_file in sorted(root.rglob(ext)):
+                          content = js_file.read_text(encoding="utf-8", errors="ignore")
+                          for lineno, line in enumerate(content.splitlines(), start=1):
+                              for match in JS_IMPORT_RE.finditer(line):
+                                  pkg = match.group(1)
+                                  if is_forbidden_js(pkg):
+                                      violations.append(f"{js_file}:{lineno}: JS/TS import '{pkg}'")
+
+          if violations:
+              print("ERROR: Zero-LLM policy violation detected in live code:")
+              for v in violations:
+                  print(f"  - {v}")
+              sys.exit(1)
+
+          print("zero-llm-ast-guard passed (0 forbidden LLM imports).")
+          PY
+
+  evren-llm-audit:
+    name: EVREN LLM PR Auditor
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run EVREN PR diff auditor
+        env:
+          EVREN_API_BASE_URL: ${{ secrets.EVREN_API_BASE_URL }}
+          EVREN_API_KEY: ${{ secrets.EVREN_API_KEY }}
+          EVREN_MODEL_NAME: ${{ secrets.EVREN_MODEL_NAME }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python .github/scripts/llm_auditor.py
