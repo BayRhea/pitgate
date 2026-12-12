@@ -18,8 +18,28 @@ from pathlib import Path
 MAX_DIFF_CHARS = 60_000
 MAX_CONTRACTS_CHARS = 20_000
 MAX_ERROR_BODY_CHARS = 2_000
+MAX_MODEL_RETRIES = 2
 REQUEST_TIMEOUT_SECONDS = 90
 USER_AGENT = "Mozilla/5.0 (compatible; PitGate-CI-Auditor/0.1)"
+
+NON_CHAT_MODEL_KEYWORDS = (
+    "ocr",
+    "embed",
+    "rerank",
+    "guard",
+    "asr",
+    "whisper",
+    "tts",
+    "stt",
+)
+
+CHAT_FALLBACK_PRIORITY = (
+    "glm",
+    "deepseek-v",
+    "qwen3.8",
+    "gemma-4-31b",
+    "auto",
+)
 
 SYSTEM_PROMPT = """You are an adversarial security and quantitative-integrity auditor for the PitGate repository.
 Audit ONLY the provided git diff and specs/contracts.py for these four critical violation classes:
@@ -41,16 +61,17 @@ Use "high" ONLY if a real violation of the 4 rules above exists in the diff. If 
 """
 
 
-def _resolve_endpoints(raw_base_url: str) -> tuple[str, str]:
-    """Normalize EVREN_API_BASE_URL into (chat_completions_url, models_url).
+def _sanitize_model_name(raw: str) -> str:
+    """Return the first non-empty stripped line from EVREN_MODEL_NAME."""
+    for line in raw.splitlines():
+        cleaned = line.strip()
+        if cleaned:
+            return cleaned
+    return ""
 
-    Supports:
-      - https://evren-llmapi.ssyz.org.tr              -> .../v1/chat/completions
-      - https://evren-llmapi.ssyz.org.tr/v1           -> .../v1/chat/completions
-      - https://evren-llmapi.ssyz.org.tr/v1/          -> .../v1/chat/completions
-      - https://evren-llmapi.ssyz.org.tr/v1/chat/completions -> unchanged
-      - https://host/api/v1                           -> .../api/v1/chat/completions
-    """
+
+def _resolve_endpoints(raw_base_url: str) -> tuple[str, str]:
+    """Normalize EVREN_API_BASE_URL into (chat_completions_url, models_url)."""
     cleaned = raw_base_url.strip().rstrip("/")
     parsed = urllib.parse.urlsplit(cleaned)
     if not parsed.scheme or not parsed.netloc:
@@ -84,6 +105,82 @@ def _read_http_error_body(exc: urllib.error.HTTPError) -> str:
     if len(body) > MAX_ERROR_BODY_CHARS:
         body = body[:MAX_ERROR_BODY_CHARS] + "... [truncated]"
     return body or "<empty response body>"
+
+
+def _extract_suggested_models(err_body: str) -> list[str]:
+    """Extract error.evren.suggested_models list from an EVREN 404 JSON error body."""
+    try:
+        payload = json.loads(err_body)
+    except Exception:
+        return []
+    if not isinstance(payload, dict):
+        return []
+    err = payload.get("error")
+    if not isinstance(err, dict):
+        return []
+    evren_info = err.get("evren")
+    if not isinstance(evren_info, dict):
+        return []
+    suggested = evren_info.get("suggested_models")
+    if not isinstance(suggested, list):
+        return []
+    return [str(m).strip() for m in suggested if isinstance(m, str) and m.strip()]
+
+
+def _is_chat_capable_model(model_id: str) -> bool:
+    lowered = model_id.lower()
+    return not any(keyword in lowered for keyword in NON_CHAT_MODEL_KEYWORDS)
+
+
+def _normalize_model_token(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", name.lower())
+
+
+def _select_fallback_model(
+    requested: str,
+    available: list[str],
+    tried: set[str],
+) -> tuple[str, str] | None:
+    """Choose the best untried fallback model from EVREN's /v1/models list."""
+    candidates = [m for m in available if m not in tried]
+    if not candidates:
+        return None
+
+    req_lower = requested.lower()
+    # 1. Exact case-insensitive match
+    for m in candidates:
+        if m.lower() == req_lower:
+            return m, "models-case-insensitive"
+
+    # 2. Prefix / normalized match among chat-capable models
+    chat_candidates = [m for m in candidates if _is_chat_capable_model(m)]
+    req_norm = _normalize_model_token(requested)
+    if req_norm:
+        for m in chat_candidates:
+            leaf = m.split("/")[-1]
+            leaf_norm = _normalize_model_token(leaf)
+            full_norm = _normalize_model_token(m)
+            if (
+                leaf.lower().startswith(req_lower)
+                or m.lower().startswith(req_lower)
+                or leaf_norm.startswith(req_norm)
+                or full_norm.startswith(req_norm)
+                or req_norm.startswith(leaf_norm)
+            ):
+                return m, "models-prefix-normalized"
+
+    # 3. Priority chat model fallback
+    for prefix in CHAT_FALLBACK_PRIORITY:
+        for m in chat_candidates:
+            lowered = m.lower()
+            leaf_lower = lowered.split("/")[-1]
+            if leaf_lower.startswith(prefix) or lowered.startswith(prefix) or prefix in leaf_lower:
+                return m, f"models-priority-fallback({prefix})"
+
+    if chat_candidates:
+        return chat_candidates[0], "models-first-chat-fallback"
+
+    return None
 
 
 def _get_text_diff(base_ref: str) -> str:
@@ -225,6 +322,10 @@ def _call_evren_auditor(
         f"```diff\n{diff_text}\n```"
     )
 
+    tried_models: set[str] = {model_name}
+    available_models: list[str] | None = None
+    last_exc: urllib.error.HTTPError | None = None
+
     try:
         return _post_chat_completions(chat_url, api_key, model_name, user_content)
     except urllib.error.HTTPError as exc:
@@ -234,29 +335,56 @@ def _call_evren_auditor(
             f"model={model_name!r} body={err_body}",
             file=sys.stderr,
         )
+        if exc.code != 404:
+            raise
+        last_exc = exc
 
-        if exc.code == 404:
-            available_models = _fetch_available_models(models_url, api_key)
-            case_match = next(
-                (m for m in available_models if m.lower() == model_name.lower() and m != model_name),
-                None,
+    # Automatic 404 model_not_found recovery (max 2 retries)
+    for attempt in range(1, MAX_MODEL_RETRIES + 1):
+        next_model: str | None = None
+        recovery_reason = ""
+
+        # Step 1: Try error.evren.suggested_models[0] from the 404 response body
+        suggested = _extract_suggested_models(err_body)
+        if suggested:
+            candidate = next((m for m in suggested if m not in tried_models), None)
+            if candidate is not None:
+                next_model = candidate
+                recovery_reason = "suggested_models"
+
+        # Step 2: Query GET .../v1/models and match case-insensitive / prefix / chat fallback
+        if next_model is None:
+            if available_models is None:
+                available_models = _fetch_available_models(models_url, api_key)
+            picked = _select_fallback_model(model_name, available_models, tried_models)
+            if picked is not None:
+                next_model, recovery_reason = picked
+
+        if next_model is None:
+            print("No untried EVREN fallback model available; aborting recovery.", file=sys.stderr)
+            break
+
+        tried_models.add(next_model)
+        print(
+            f"EVREN 404 recovery attempt {attempt}/{MAX_MODEL_RETRIES} "
+            f"[{recovery_reason}]: retrying with model={next_model!r}",
+            file=sys.stderr,
+        )
+        try:
+            return _post_chat_completions(chat_url, api_key, next_model, user_content)
+        except urllib.error.HTTPError as retry_exc:
+            err_body = _read_http_error_body(retry_exc)
+            print(
+                f"EVREN API recovery HTTPError: status={retry_exc.code} "
+                f"path={_safe_url_path(chat_url)} model={next_model!r} body={err_body}",
+                file=sys.stderr,
             )
-            if case_match is not None:
-                print(
-                    f"Retrying once with case-matched EVREN model ID: {case_match!r}",
-                    file=sys.stderr,
-                )
-                try:
-                    return _post_chat_completions(chat_url, api_key, case_match, user_content)
-                except urllib.error.HTTPError as retry_exc:
-                    retry_body = _read_http_error_body(retry_exc)
-                    print(
-                        f"EVREN API retry HTTPError: status={retry_exc.code} "
-                        f"path={_safe_url_path(chat_url)} model={case_match!r} body={retry_body}",
-                        file=sys.stderr,
-                    )
-                    raise
-        raise
+            last_exc = retry_exc
+            if retry_exc.code != 404:
+                raise
+
+    assert last_exc is not None
+    raise last_exc
 
 
 def _post_pr_comment(repo: str, pr_number: str, github_token: str, audit_result: dict) -> None:
@@ -305,7 +433,7 @@ def _post_pr_comment(repo: str, pr_number: str, github_token: str, audit_result:
 def main() -> int:
     base_url = os.environ.get("EVREN_API_BASE_URL", "").strip()
     api_key = os.environ.get("EVREN_API_KEY", "").strip()
-    model_name = os.environ.get("EVREN_MODEL_NAME", "").strip()
+    model_name = _sanitize_model_name(os.environ.get("EVREN_MODEL_NAME", ""))
     github_token = os.environ.get("GITHUB_TOKEN", "").strip()
     base_ref = os.environ.get("GITHUB_BASE_REF", "main").strip() or "main"
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
