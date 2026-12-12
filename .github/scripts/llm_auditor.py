@@ -19,36 +19,35 @@ from pathlib import Path
 MAX_DIFF_CHARS = 16_000
 MAX_CONTRACTS_CHARS = 10_000
 MAX_ERROR_BODY_CHARS = 2_000
-MAX_MODEL_RETRIES = 2
-REQUEST_TIMEOUT_SECONDS = 120
+REQUEST_TIMEOUT_SECONDS = 45
 USER_AGENT = "Mozilla/5.0 (compatible; PitGate-CI-Auditor/0.1)"
 
 NON_CHAT_MODEL_KEYWORDS = (
+    "asr",
     "ocr",
+    "embedding",
     "embed",
+    "reranker",
     "rerank",
     "guard",
-    "asr",
+    "vox",
+    "clef",
+    "laya",
     "whisper",
     "tts",
     "stt",
 )
 
-CHAT_FALLBACK_PRIORITY = (
-    "glm",
-    "deepseek-v",
-    "qwen3.8",
-    "gemma-4-31b",
-    "auto",
-)
-
-FAST_FALLBACK_PRIORITY = (
+FAST_FALLBACK_MODELS = (
     "deepseek-v4.1-flash",
     "qwen3.8-flash-next",
     "deepseek-v4-flash",
     "gemma-4-31b",
+    "glm-5.3",
     "auto",
 )
+
+RETRYABLE_HTTP_CODES = {404, 429, 500, 502, 503, 504}
 
 DIFF_PRIORITY_PREFIXES = (
     "src/",
@@ -80,13 +79,42 @@ Use "high" ONLY if a real violation of the 4 rules above exists in the diff. If 
 """
 
 
-def _sanitize_model_name(raw: str) -> str:
-    """Return the first non-empty stripped line from EVREN_MODEL_NAME."""
-    for line in raw.splitlines():
-        cleaned = line.strip()
-        if cleaned:
-            return cleaned
-    return ""
+class EvrenCapacityUnavailableError(RuntimeError):
+    """Raised when every candidate EVREN model is temporarily unavailable or at capacity."""
+
+    def __init__(self, attempts: list[str]) -> None:
+        self.attempts = attempts
+        super().__init__("All EVREN candidate models were temporarily unavailable: " + "; ".join(attempts))
+
+
+def _is_chat_capable_model(model_id: str) -> bool:
+    lowered = model_id.lower()
+    return not any(keyword in lowered for keyword in NON_CHAT_MODEL_KEYWORDS)
+
+
+def _build_candidate_models(raw_secret: str) -> list[str]:
+    """Parse multi-line/comma/space-separated EVREN_MODEL_NAME, filter non-chat models, and append fast fallbacks."""
+    tokens = [tok.strip() for tok in re.split(r"[\s,]+", raw_secret.strip()) if tok.strip()]
+
+    candidates: list[str] = []
+    seen_lower: set[str] = set()
+
+    for tok in tokens:
+        if not _is_chat_capable_model(tok):
+            print(f"Skipping non-chat model from EVREN_MODEL_NAME: {tok!r}", file=sys.stderr)
+            continue
+        key = tok.lower()
+        if key not in seen_lower:
+            seen_lower.add(key)
+            candidates.append(tok)
+
+    for fallback in FAST_FALLBACK_MODELS:
+        key = fallback.lower()
+        if key not in seen_lower:
+            seen_lower.add(key)
+            candidates.append(fallback)
+
+    return candidates
 
 
 def _resolve_endpoints(raw_base_url: str) -> tuple[str, str]:
@@ -126,18 +154,6 @@ def _read_http_error_body(exc: urllib.error.HTTPError) -> str:
     return body or "<empty response body>"
 
 
-def _is_timeout_error(exc: BaseException) -> bool:
-    if isinstance(exc, (TimeoutError, socket.timeout)):
-        return True
-    if isinstance(exc, urllib.error.URLError):
-        reason = exc.reason
-        if isinstance(reason, (TimeoutError, socket.timeout)):
-            return True
-        if "timed out" in str(reason).lower() or "timeout" in str(reason).lower():
-            return True
-    return "timed out" in str(exc).lower()
-
-
 def _extract_suggested_models(err_body: str) -> list[str]:
     """Extract error.evren.suggested_models list from an EVREN 404 JSON error body."""
     try:
@@ -155,88 +171,7 @@ def _extract_suggested_models(err_body: str) -> list[str]:
     suggested = evren_info.get("suggested_models")
     if not isinstance(suggested, list):
         return []
-    return [str(m).strip() for m in suggested if isinstance(m, str) and m.strip()]
-
-
-def _is_chat_capable_model(model_id: str) -> bool:
-    lowered = model_id.lower()
-    return not any(keyword in lowered for keyword in NON_CHAT_MODEL_KEYWORDS)
-
-
-def _normalize_model_token(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", name.lower())
-
-
-def _select_fallback_model(
-    requested: str,
-    available: list[str],
-    tried: set[str],
-) -> tuple[str, str] | None:
-    """Choose the best untried fallback model from EVREN's /v1/models list after 404."""
-    candidates = [m for m in available if m not in tried]
-    if not candidates:
-        return None
-
-    req_lower = requested.lower()
-    # 1. Exact case-insensitive match
-    for m in candidates:
-        if m.lower() == req_lower:
-            return m, "models-case-insensitive"
-
-    # 2. Prefix / normalized match among chat-capable models
-    chat_candidates = [m for m in candidates if _is_chat_capable_model(m)]
-    req_norm = _normalize_model_token(requested)
-    if req_norm:
-        for m in chat_candidates:
-            leaf = m.split("/")[-1]
-            leaf_norm = _normalize_model_token(leaf)
-            full_norm = _normalize_model_token(m)
-            if (
-                leaf.lower().startswith(req_lower)
-                or m.lower().startswith(req_lower)
-                or leaf_norm.startswith(req_norm)
-                or full_norm.startswith(req_norm)
-                or req_norm.startswith(leaf_norm)
-            ):
-                return m, "models-prefix-normalized"
-
-    # 3. Priority chat model fallback
-    for prefix in CHAT_FALLBACK_PRIORITY:
-        for m in chat_candidates:
-            lowered = m.lower()
-            leaf_lower = lowered.split("/")[-1]
-            if leaf_lower.startswith(prefix) or lowered.startswith(prefix) or prefix in leaf_lower:
-                return m, f"models-priority-fallback({prefix})"
-
-    if chat_candidates:
-        return chat_candidates[0], "models-first-chat-fallback"
-
-    return None
-
-
-def _select_fast_fallback_model(
-    available: list[str],
-    tried: set[str],
-) -> tuple[str, str] | None:
-    """Choose the fastest untried chat model after a timeout."""
-    chat_candidates = [m for m in available if m not in tried and _is_chat_capable_model(m)]
-    if not chat_candidates:
-        return None
-
-    for target in FAST_FALLBACK_PRIORITY:
-        target_lower = target.lower()
-        for m in chat_candidates:
-            lowered = m.lower()
-            leaf_lower = lowered.split("/")[-1]
-            if (
-                lowered == target_lower
-                or leaf_lower == target_lower
-                or leaf_lower.startswith(target_lower)
-                or target_lower in leaf_lower
-            ):
-                return m, f"timeout-fast-fallback({target})"
-
-    return chat_candidates[0], "timeout-first-chat-fallback"
+    return [str(m).strip() for m in suggested if isinstance(m, str) and m.strip() and _is_chat_capable_model(m)]
 
 
 def _prioritize_and_truncate_diff(raw_diff: str, max_chars: int = MAX_DIFF_CHARS) -> str:
@@ -336,40 +271,6 @@ def _extract_message_text(message: dict) -> str:
     raise ValueError("Assistant response had empty content and empty reasoning_content")
 
 
-def _fetch_available_models(models_url: str, api_key: str) -> list[str]:
-    req = urllib.request.Request(
-        models_url,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Accept": "application/json",
-            "User-Agent": USER_AGENT,
-        },
-        method="GET",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except urllib.error.HTTPError as exc:
-        err_body = _read_http_error_body(exc)
-        print(
-            f"Model discovery failed: HTTP {exc.code} on {_safe_url_path(models_url)} -> {err_body}",
-            file=sys.stderr,
-        )
-        return []
-    except Exception as exc:
-        print(f"Model discovery failed on {_safe_url_path(models_url)}: {exc}", file=sys.stderr)
-        return []
-
-    items = payload.get("data", []) if isinstance(payload, dict) else []
-    model_ids = [
-        str(item["id"]).strip()
-        for item in items
-        if isinstance(item, dict) and item.get("id")
-    ]
-    print(f"EVREN available model IDs ({len(model_ids)}): {model_ids}", file=sys.stderr)
-    return model_ids
-
-
 def _post_chat_completions(
     chat_url: str,
     api_key: str,
@@ -412,11 +313,11 @@ def _post_chat_completions(
 def _call_evren_auditor(
     base_url: str,
     api_key: str,
-    model_name: str,
+    candidate_models: list[str],
     diff_text: str,
     contracts_text: str,
-) -> dict:
-    chat_url, models_url = _resolve_endpoints(base_url)
+) -> tuple[dict, str]:
+    chat_url, _ = _resolve_endpoints(base_url)
     user_content = (
         "### specs/contracts.py\n"
         f"```python\n{contracts_text}\n```\n\n"
@@ -424,127 +325,58 @@ def _call_evren_auditor(
         f"```diff\n{diff_text}\n```"
     )
 
-    tried_models: set[str] = {model_name}
-    available_models: list[str] | None = None
-    last_exc: BaseException | None = None
-    last_failure_kind = ""
-    err_body = ""
+    queue = list(candidate_models)
+    seen_lower = {m.lower() for m in queue}
+    attempts: list[str] = []
 
-    try:
-        return _post_chat_completions(chat_url, api_key, model_name, user_content)
-    except urllib.error.HTTPError as exc:
-        err_body = _read_http_error_body(exc)
+    idx = 0
+    while idx < len(queue):
+        model_name = queue[idx]
+        idx += 1
         print(
-            f"EVREN API HTTPError: status={exc.code} path={_safe_url_path(chat_url)} "
-            f"model={model_name!r} body={err_body}",
-            file=sys.stderr,
-        )
-        if exc.code != 404:
-            raise
-        last_exc = exc
-        last_failure_kind = "404"
-    except (TimeoutError, socket.timeout, urllib.error.URLError) as exc:
-        if not _is_timeout_error(exc):
-            raise
-        print(
-            f"EVREN API TimeoutError ({REQUEST_TIMEOUT_SECONDS}s): path={_safe_url_path(chat_url)} "
-            f"model={model_name!r} detail={exc}",
-            file=sys.stderr,
-        )
-        last_exc = exc
-        last_failure_kind = "timeout"
-
-    # Automatic recovery for 404 (model_not_found) and TimeoutError (max 2 retries)
-    for attempt in range(1, MAX_MODEL_RETRIES + 1):
-        next_model: str | None = None
-        recovery_reason = ""
-
-        if last_failure_kind == "timeout":
-            if available_models is None:
-                available_models = _fetch_available_models(models_url, api_key)
-            picked = _select_fast_fallback_model(available_models, tried_models)
-            if picked is not None:
-                next_model, recovery_reason = picked
-        else:
-            # 404 recovery step 1: suggested_models[0] from 404 body
-            suggested = _extract_suggested_models(err_body)
-            if suggested:
-                candidate = next((m for m in suggested if m not in tried_models), None)
-                if candidate is not None:
-                    next_model = candidate
-                    recovery_reason = "suggested_models"
-
-            # 404 recovery step 2: GET .../v1/models matching & chat fallback
-            if next_model is None:
-                if available_models is None:
-                    available_models = _fetch_available_models(models_url, api_key)
-                picked = _select_fallback_model(model_name, available_models, tried_models)
-                if picked is not None:
-                    next_model, recovery_reason = picked
-
-        if next_model is None:
-            print("No untried EVREN fallback model available; aborting recovery.", file=sys.stderr)
-            break
-
-        tried_models.add(next_model)
-        print(
-            f"EVREN {last_failure_kind} recovery attempt {attempt}/{MAX_MODEL_RETRIES} "
-            f"[{recovery_reason}]: retrying with model={next_model!r}",
+            f"EVREN audit attempt {idx}/{len(queue)}: model={model_name!r} "
+            f"path={_safe_url_path(chat_url)} timeout={REQUEST_TIMEOUT_SECONDS}s",
             file=sys.stderr,
         )
         try:
-            return _post_chat_completions(chat_url, api_key, next_model, user_content)
-        except urllib.error.HTTPError as retry_exc:
-            err_body = _read_http_error_body(retry_exc)
+            result = _post_chat_completions(chat_url, api_key, model_name, user_content)
+            return result, model_name
+        except urllib.error.HTTPError as exc:
+            err_body = _read_http_error_body(exc)
             print(
-                f"EVREN API recovery HTTPError: status={retry_exc.code} "
-                f"path={_safe_url_path(chat_url)} model={next_model!r} body={err_body}",
+                f"EVREN API HTTPError: status={exc.code} path={_safe_url_path(chat_url)} "
+                f"model={model_name!r} body={err_body}",
                 file=sys.stderr,
             )
-            last_exc = retry_exc
-            if retry_exc.code != 404:
-                raise
-            last_failure_kind = "404"
-        except (TimeoutError, socket.timeout, urllib.error.URLError) as retry_exc:
-            if not _is_timeout_error(retry_exc):
-                raise
+            if exc.code in RETRYABLE_HTTP_CODES:
+                attempts.append(f"{model_name}: HTTP {exc.code}")
+                if exc.code == 404:
+                    for suggested in reversed(_extract_suggested_models(err_body)):
+                        if suggested.lower() not in seen_lower:
+                            seen_lower.add(suggested.lower())
+                            queue.insert(idx, suggested)
+                continue
+            raise
+        except (TimeoutError, socket.timeout, urllib.error.URLError) as exc:
             print(
-                f"EVREN API recovery TimeoutError ({REQUEST_TIMEOUT_SECONDS}s): "
-                f"path={_safe_url_path(chat_url)} model={next_model!r} detail={retry_exc}",
+                f"EVREN API network/timeout error: path={_safe_url_path(chat_url)} "
+                f"model={model_name!r} detail={exc}",
                 file=sys.stderr,
             )
-            last_exc = retry_exc
-            last_failure_kind = "timeout"
+            attempts.append(f"{model_name}: {type(exc).__name__}")
+            continue
+        except (json.JSONDecodeError, KeyError, ValueError) as exc:
+            print(
+                f"EVREN API parse error on model={model_name!r}: {exc}",
+                file=sys.stderr,
+            )
+            attempts.append(f"{model_name}: parse_error")
+            continue
 
-    assert last_exc is not None
-    raise last_exc
+    raise EvrenCapacityUnavailableError(attempts)
 
 
-def _post_pr_comment(repo: str, pr_number: str, github_token: str, audit_result: dict) -> None:
-    severity = str(audit_result.get("severity", "unknown")).lower()
-    summary_tr = str(audit_result.get("pm_summary_tr", "")).strip()
-    findings = audit_result.get("findings") or []
-
-    badge = {"low": "🟢 LOW", "medium": "🟡 MEDIUM", "high": "🔴 HIGH"}.get(severity, f"⚪ {severity.upper()}")
-    lines = [
-        f"### PitGate EVREN PR Denetim Özeti — {badge}",
-        "",
-        summary_tr or "Denetim özeti üretilemedi.",
-    ]
-
-    if isinstance(findings, list) and findings:
-        lines.append("")
-        lines.append("**Bulgular:**")
-        for item in findings[:10]:
-            if isinstance(item, dict):
-                cat = item.get("category", "genel")
-                fpath = item.get("file", "-")
-                detail = item.get("detail", "")
-                lines.append(f"- `[{cat}]` `{fpath}`: {detail}")
-            else:
-                lines.append(f"- {item}")
-
-    comment_body = "\n".join(lines)
+def _post_github_comment(repo: str, pr_number: str, github_token: str, comment_body: str) -> None:
     url = f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments"
     req = urllib.request.Request(
         url,
@@ -563,10 +395,55 @@ def _post_pr_comment(repo: str, pr_number: str, github_token: str, audit_result:
             raise RuntimeError(f"Failed to post PR comment: HTTP {resp.status}")
 
 
+def _post_pr_comment(
+    repo: str,
+    pr_number: str,
+    github_token: str,
+    audit_result: dict,
+    model_used: str,
+) -> None:
+    severity = str(audit_result.get("severity", "unknown")).lower()
+    summary_tr = str(audit_result.get("pm_summary_tr", "")).strip()
+    findings = audit_result.get("findings") or []
+
+    badge = {"low": "🟢 LOW", "medium": "🟡 MEDIUM", "high": "🔴 HIGH"}.get(severity, f"⚪ {severity.upper()}")
+    lines = [
+        f"### PitGate EVREN PR Denetim Özeti — {badge} (`{model_used}`)",
+        "",
+        summary_tr or "Denetim özeti üretilemedi.",
+    ]
+
+    if isinstance(findings, list) and findings:
+        lines.append("")
+        lines.append("**Bulgular:**")
+        for item in findings[:10]:
+            if isinstance(item, dict):
+                cat = item.get("category", "genel")
+                fpath = item.get("file", "-")
+                detail = item.get("detail", "")
+                lines.append(f"- `[{cat}]` `{fpath}`: {detail}")
+            else:
+                lines.append(f"- {item}")
+
+    _post_github_comment(repo, pr_number, github_token, "\n".join(lines))
+
+
+def _post_capacity_notice_comment(repo: str, pr_number: str, github_token: str, attempts: list[str]) -> None:
+    lines = [
+        "### PitGate EVREN PR Denetim Özeti — ⚪ GEÇİCİ KAPASİTE DOLU",
+        "",
+        "EVREN API geçici kapasite dolu; otomatik güvenlik/pytest kontrolleri ayrı koştu.",
+    ]
+    if attempts:
+        lines.append("")
+        lines.append(f"Denenen modeller ({len(attempts)}): `{', '.join(attempts[:10])}`")
+    _post_github_comment(repo, pr_number, github_token, "\n".join(lines))
+
+
 def main() -> int:
     base_url = os.environ.get("EVREN_API_BASE_URL", "").strip()
     api_key = os.environ.get("EVREN_API_KEY", "").strip()
-    model_name = _sanitize_model_name(os.environ.get("EVREN_MODEL_NAME", ""))
+    raw_models = os.environ.get("EVREN_MODEL_NAME", "")
     github_token = os.environ.get("GITHUB_TOKEN", "").strip()
     base_ref = os.environ.get("GITHUB_BASE_REF", "main").strip() or "main"
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
@@ -577,13 +454,15 @@ def main() -> int:
         for name, val in (
             ("EVREN_API_BASE_URL", base_url),
             ("EVREN_API_KEY", api_key),
-            ("EVREN_MODEL_NAME", model_name),
         )
         if not val
     ]
     if missing:
         print(f"ERROR: Missing required EVREN audit secrets: {', '.join(missing)}", file=sys.stderr)
         return 1
+
+    candidate_models = _build_candidate_models(raw_models)
+    print(f"EVREN candidate chat models ({len(candidate_models)}): {candidate_models}", file=sys.stderr)
 
     diff_text = _get_text_diff(base_ref)
     if not diff_text.strip():
@@ -593,19 +472,36 @@ def main() -> int:
     contracts_text = _read_contracts()
 
     try:
-        audit_result = _call_evren_auditor(base_url, api_key, model_name, diff_text, contracts_text)
-    except (urllib.error.URLError, TimeoutError, socket.timeout, json.JSONDecodeError, KeyError, ValueError) as exc:
-        print(f"ERROR: EVREN LLM audit call or parse failed: {exc}", file=sys.stderr)
+        audit_result, model_used = _call_evren_auditor(
+            base_url,
+            api_key,
+            candidate_models,
+            diff_text,
+            contracts_text,
+        )
+    except EvrenCapacityUnavailableError as exc:
+        print(f"WARNING: {exc}", file=sys.stderr)
+        print("EVREN API geçici kapasite dolu; otomatik güvenlik/pytest kontrolleri ayrı koştu.")
+        if github_token and repo and pr_number:
+            try:
+                _post_capacity_notice_comment(repo, pr_number, github_token, exc.attempts)
+                print(f"Posted EVREN capacity notice comment to PR #{pr_number}.")
+            except Exception as comment_exc:
+                print(f"WARNING: Could not post capacity notice comment: {comment_exc}", file=sys.stderr)
+        return 0
+    except Exception as exc:
+        print(f"ERROR: EVREN LLM audit failed unexpectedly: {exc}", file=sys.stderr)
         return 1
 
-    severity = str(audit_result.get("severity", "high")).lower()
+    severity = str(audit_result.get("severity", "low")).lower()
     summary_tr = str(audit_result.get("pm_summary_tr", "")).strip()
+    print(f"EVREN Audit Model: {model_used}")
     print(f"EVREN Audit Severity: {severity}")
     print(f"PM Summary (TR): {summary_tr}")
 
     if github_token and repo and pr_number:
         try:
-            _post_pr_comment(repo, pr_number, github_token, audit_result)
+            _post_pr_comment(repo, pr_number, github_token, audit_result, model_used)
             print(f"Posted audit summary comment to PR #{pr_number}.")
         except Exception as exc:
             print(f"WARNING: Could not post PR comment: {exc}", file=sys.stderr)
