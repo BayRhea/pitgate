@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import urllib.error
@@ -15,11 +16,11 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-MAX_DIFF_CHARS = 60_000
-MAX_CONTRACTS_CHARS = 20_000
+MAX_DIFF_CHARS = 16_000
+MAX_CONTRACTS_CHARS = 10_000
 MAX_ERROR_BODY_CHARS = 2_000
 MAX_MODEL_RETRIES = 2
-REQUEST_TIMEOUT_SECONDS = 90
+REQUEST_TIMEOUT_SECONDS = 120
 USER_AGENT = "Mozilla/5.0 (compatible; PitGate-CI-Auditor/0.1)"
 
 NON_CHAT_MODEL_KEYWORDS = (
@@ -41,7 +42,25 @@ CHAT_FALLBACK_PRIORITY = (
     "auto",
 )
 
+FAST_FALLBACK_PRIORITY = (
+    "deepseek-v4.1-flash",
+    "qwen3.8-flash-next",
+    "deepseek-v4-flash",
+    "gemma-4-31b",
+    "auto",
+)
+
+DIFF_PRIORITY_PREFIXES = (
+    "src/",
+    "specs/",
+    "tests/",
+    ".github/",
+)
+
 SYSTEM_PROMPT = """You are an adversarial security and quantitative-integrity auditor for the PitGate repository.
+Do NOT perform long reasoning or chain-of-thought; return ONLY the requested valid JSON object immediately.
+(Uzun akıl yürütme yapma, yalnızca istenen geçerli JSON nesnesini döndür.)
+
 Audit ONLY the provided git diff and specs/contracts.py for these four critical violation classes:
 1. Look-ahead bias: missing mandatory `as_of_time` filtering, using candle open time instead of close time as `event_time`, future leakage, or global scaling across folds.
 2. Live-code LLM imports or calls: any LLM SDK import (`openai`, `anthropic`, `google.genai`, `litellm`, `langchain`, etc.) or LLM API call inside `src/` or `frontend/`. (Note: `.github/scripts/llm_auditor.py` is CI-only and explicitly exempt.)
@@ -107,6 +126,18 @@ def _read_http_error_body(exc: urllib.error.HTTPError) -> str:
     return body or "<empty response body>"
 
 
+def _is_timeout_error(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        if isinstance(reason, (TimeoutError, socket.timeout)):
+            return True
+        if "timed out" in str(reason).lower() or "timeout" in str(reason).lower():
+            return True
+    return "timed out" in str(exc).lower()
+
+
 def _extract_suggested_models(err_body: str) -> list[str]:
     """Extract error.evren.suggested_models list from an EVREN 404 JSON error body."""
     try:
@@ -141,7 +172,7 @@ def _select_fallback_model(
     available: list[str],
     tried: set[str],
 ) -> tuple[str, str] | None:
-    """Choose the best untried fallback model from EVREN's /v1/models list."""
+    """Choose the best untried fallback model from EVREN's /v1/models list after 404."""
     candidates = [m for m in available if m not in tried]
     if not candidates:
         return None
@@ -183,6 +214,58 @@ def _select_fallback_model(
     return None
 
 
+def _select_fast_fallback_model(
+    available: list[str],
+    tried: set[str],
+) -> tuple[str, str] | None:
+    """Choose the fastest untried chat model after a timeout."""
+    chat_candidates = [m for m in available if m not in tried and _is_chat_capable_model(m)]
+    if not chat_candidates:
+        return None
+
+    for target in FAST_FALLBACK_PRIORITY:
+        target_lower = target.lower()
+        for m in chat_candidates:
+            lowered = m.lower()
+            leaf_lower = lowered.split("/")[-1]
+            if (
+                lowered == target_lower
+                or leaf_lower == target_lower
+                or leaf_lower.startswith(target_lower)
+                or target_lower in leaf_lower
+            ):
+                return m, f"timeout-fast-fallback({target})"
+
+    return chat_candidates[0], "timeout-first-chat-fallback"
+
+
+def _prioritize_and_truncate_diff(raw_diff: str, max_chars: int = MAX_DIFF_CHARS) -> str:
+    """Order diff hunks prioritizing src/, specs/, tests/, .github/ and truncate safely."""
+    if not raw_diff.strip():
+        return raw_diff
+
+    sections = re.split(r"(?=^diff --git )", raw_diff, flags=re.MULTILINE)
+    file_sections = [s for s in sections if s]
+
+    def _section_priority(section: str) -> int:
+        first_line = section.splitlines()[0] if section else ""
+        match = re.search(r" b/([^\s]+)$", first_line)
+        rel_path = match.group(1) if match else ""
+        for idx, prefix in enumerate(DIFF_PRIORITY_PREFIXES):
+            if rel_path.startswith(prefix):
+                return idx
+        return len(DIFF_PRIORITY_PREFIXES)
+
+    ordered = sorted(file_sections, key=_section_priority)
+    combined = "".join(ordered)
+    if len(combined) > max_chars:
+        combined = (
+            combined[:max_chars]
+            + f"\n\n... [DIFF TRUNCATED AT {max_chars} CHARS FOR AUDIT SAFETY; PRIORITY: src/, specs/, tests/, .github/] ...\n"
+        )
+    return combined
+
+
 def _get_text_diff(base_ref: str) -> str:
     cmd = [
         "git",
@@ -200,13 +283,8 @@ def _get_text_diff(base_ref: str) -> str:
         ":(exclude)*.zip",
         ":(exclude)*.gz",
     ]
-    diff = subprocess.check_output(cmd, text=True, errors="replace")
-    if len(diff) > MAX_DIFF_CHARS:
-        diff = (
-            diff[:MAX_DIFF_CHARS]
-            + f"\n\n... [DIFF TRUNCATED AT {MAX_DIFF_CHARS} CHARS FOR AUDIT SAFETY] ...\n"
-        )
-    return diff
+    raw_diff = subprocess.check_output(cmd, text=True, errors="replace")
+    return _prioritize_and_truncate_diff(raw_diff, MAX_DIFF_CHARS)
 
 
 def _read_contracts() -> str:
@@ -230,6 +308,32 @@ def _strip_json_fences(raw_text: str) -> str:
     if start != -1 and end != -1 and end > start:
         return cleaned[start : end + 1]
     return cleaned
+
+
+def _extract_message_text(message: dict) -> str:
+    """Extract text from message.content, falling back to reasoning_content if content is empty."""
+    content = message.get("content")
+    if isinstance(content, list):
+        content_text = "".join(part.get("text", "") for part in content if isinstance(part, dict)).strip()
+    elif isinstance(content, str):
+        content_text = content.strip()
+    else:
+        content_text = ""
+
+    if content_text:
+        return content_text
+
+    reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
+    if isinstance(reasoning, list):
+        reasoning_text = "".join(part.get("text", "") for part in reasoning if isinstance(part, dict)).strip()
+    else:
+        reasoning_text = str(reasoning).strip()
+
+    if reasoning_text:
+        print("INFO: message.content was empty; parsing JSON from reasoning_content.", file=sys.stderr)
+        return reasoning_text
+
+    raise ValueError("Assistant response had empty content and empty reasoning_content")
 
 
 def _fetch_available_models(models_url: str, api_key: str) -> list[str]:
@@ -296,11 +400,9 @@ def _post_chat_completions(
     with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SECONDS) as resp:
         body = json.loads(resp.read().decode("utf-8"))
 
-    content = body["choices"][0]["message"]["content"]
-    if isinstance(content, list):
-        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-
-    parsed_json_str = _strip_json_fences(str(content))
+    message = body["choices"][0]["message"]
+    raw_text = _extract_message_text(message)
+    parsed_json_str = _strip_json_fences(raw_text)
     result = json.loads(parsed_json_str)
     if not isinstance(result, dict):
         raise ValueError("Auditor response JSON must be an object")
@@ -324,7 +426,9 @@ def _call_evren_auditor(
 
     tried_models: set[str] = {model_name}
     available_models: list[str] | None = None
-    last_exc: urllib.error.HTTPError | None = None
+    last_exc: BaseException | None = None
+    last_failure_kind = ""
+    err_body = ""
 
     try:
         return _post_chat_completions(chat_url, api_key, model_name, user_content)
@@ -338,27 +442,45 @@ def _call_evren_auditor(
         if exc.code != 404:
             raise
         last_exc = exc
+        last_failure_kind = "404"
+    except (TimeoutError, socket.timeout, urllib.error.URLError) as exc:
+        if not _is_timeout_error(exc):
+            raise
+        print(
+            f"EVREN API TimeoutError ({REQUEST_TIMEOUT_SECONDS}s): path={_safe_url_path(chat_url)} "
+            f"model={model_name!r} detail={exc}",
+            file=sys.stderr,
+        )
+        last_exc = exc
+        last_failure_kind = "timeout"
 
-    # Automatic 404 model_not_found recovery (max 2 retries)
+    # Automatic recovery for 404 (model_not_found) and TimeoutError (max 2 retries)
     for attempt in range(1, MAX_MODEL_RETRIES + 1):
         next_model: str | None = None
         recovery_reason = ""
 
-        # Step 1: Try error.evren.suggested_models[0] from the 404 response body
-        suggested = _extract_suggested_models(err_body)
-        if suggested:
-            candidate = next((m for m in suggested if m not in tried_models), None)
-            if candidate is not None:
-                next_model = candidate
-                recovery_reason = "suggested_models"
-
-        # Step 2: Query GET .../v1/models and match case-insensitive / prefix / chat fallback
-        if next_model is None:
+        if last_failure_kind == "timeout":
             if available_models is None:
                 available_models = _fetch_available_models(models_url, api_key)
-            picked = _select_fallback_model(model_name, available_models, tried_models)
+            picked = _select_fast_fallback_model(available_models, tried_models)
             if picked is not None:
                 next_model, recovery_reason = picked
+        else:
+            # 404 recovery step 1: suggested_models[0] from 404 body
+            suggested = _extract_suggested_models(err_body)
+            if suggested:
+                candidate = next((m for m in suggested if m not in tried_models), None)
+                if candidate is not None:
+                    next_model = candidate
+                    recovery_reason = "suggested_models"
+
+            # 404 recovery step 2: GET .../v1/models matching & chat fallback
+            if next_model is None:
+                if available_models is None:
+                    available_models = _fetch_available_models(models_url, api_key)
+                picked = _select_fallback_model(model_name, available_models, tried_models)
+                if picked is not None:
+                    next_model, recovery_reason = picked
 
         if next_model is None:
             print("No untried EVREN fallback model available; aborting recovery.", file=sys.stderr)
@@ -366,7 +488,7 @@ def _call_evren_auditor(
 
         tried_models.add(next_model)
         print(
-            f"EVREN 404 recovery attempt {attempt}/{MAX_MODEL_RETRIES} "
+            f"EVREN {last_failure_kind} recovery attempt {attempt}/{MAX_MODEL_RETRIES} "
             f"[{recovery_reason}]: retrying with model={next_model!r}",
             file=sys.stderr,
         )
@@ -382,6 +504,17 @@ def _call_evren_auditor(
             last_exc = retry_exc
             if retry_exc.code != 404:
                 raise
+            last_failure_kind = "404"
+        except (TimeoutError, socket.timeout, urllib.error.URLError) as retry_exc:
+            if not _is_timeout_error(retry_exc):
+                raise
+            print(
+                f"EVREN API recovery TimeoutError ({REQUEST_TIMEOUT_SECONDS}s): "
+                f"path={_safe_url_path(chat_url)} model={next_model!r} detail={retry_exc}",
+                file=sys.stderr,
+            )
+            last_exc = retry_exc
+            last_failure_kind = "timeout"
 
     assert last_exc is not None
     raise last_exc
@@ -461,7 +594,7 @@ def main() -> int:
 
     try:
         audit_result = _call_evren_auditor(base_url, api_key, model_name, diff_text, contracts_text)
-    except (urllib.error.URLError, json.JSONDecodeError, KeyError, ValueError) as exc:
+    except (urllib.error.URLError, TimeoutError, socket.timeout, json.JSONDecodeError, KeyError, ValueError) as exc:
         print(f"ERROR: EVREN LLM audit call or parse failed: {exc}", file=sys.stderr)
         return 1
 
