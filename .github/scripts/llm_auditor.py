@@ -11,12 +11,15 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 MAX_DIFF_CHARS = 60_000
 MAX_CONTRACTS_CHARS = 20_000
+MAX_ERROR_BODY_CHARS = 2_000
 REQUEST_TIMEOUT_SECONDS = 90
+USER_AGENT = "Mozilla/5.0 (compatible; PitGate-CI-Auditor/0.1)"
 
 SYSTEM_PROMPT = """You are an adversarial security and quantitative-integrity auditor for the PitGate repository.
 Audit ONLY the provided git diff and specs/contracts.py for these four critical violation classes:
@@ -36,6 +39,51 @@ Return ONLY a valid JSON object (no markdown commentary outside JSON) with this 
 
 Use "high" ONLY if a real violation of the 4 rules above exists in the diff. If everything is clean, use "low" and an empty findings list.
 """
+
+
+def _resolve_endpoints(raw_base_url: str) -> tuple[str, str]:
+    """Normalize EVREN_API_BASE_URL into (chat_completions_url, models_url).
+
+    Supports:
+      - https://evren-llmapi.ssyz.org.tr              -> .../v1/chat/completions
+      - https://evren-llmapi.ssyz.org.tr/v1           -> .../v1/chat/completions
+      - https://evren-llmapi.ssyz.org.tr/v1/          -> .../v1/chat/completions
+      - https://evren-llmapi.ssyz.org.tr/v1/chat/completions -> unchanged
+      - https://host/api/v1                           -> .../api/v1/chat/completions
+    """
+    cleaned = raw_base_url.strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(cleaned)
+    if not parsed.scheme or not parsed.netloc:
+        raise ValueError("EVREN_API_BASE_URL must include scheme and host (e.g. https://evren-llmapi.ssyz.org.tr/v1)")
+
+    path = parsed.path.rstrip("/")
+    if path.endswith("/chat/completions"):
+        base_path = path[: -len("/chat/completions")].rstrip("/") or "/v1"
+    elif path.endswith("/models"):
+        base_path = path[: -len("/models")].rstrip("/") or "/v1"
+    elif not path:
+        base_path = "/v1"
+    else:
+        base_path = path
+
+    chat_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, f"{base_path}/chat/completions", "", ""))
+    models_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, f"{base_path}/models", "", ""))
+    return chat_url, models_url
+
+
+def _safe_url_path(url: str) -> str:
+    """Return URL path without credentials or query parameters for safe logging."""
+    return urllib.parse.urlsplit(url).path or "/"
+
+
+def _read_http_error_body(exc: urllib.error.HTTPError) -> str:
+    try:
+        body = exc.read().decode("utf-8", errors="replace").strip()
+    except Exception:
+        body = ""
+    if len(body) > MAX_ERROR_BODY_CHARS:
+        body = body[:MAX_ERROR_BODY_CHARS] + "... [truncated]"
+    return body or "<empty response body>"
 
 
 def _get_text_diff(base_ref: str) -> str:
@@ -87,14 +135,46 @@ def _strip_json_fences(raw_text: str) -> str:
     return cleaned
 
 
-def _call_evren_auditor(base_url: str, api_key: str, model_name: str, diff_text: str, contracts_text: str) -> dict:
-    endpoint = base_url.rstrip("/") + "/chat/completions"
-    user_content = (
-        "### specs/contracts.py\n"
-        f"```python\n{contracts_text}\n```\n\n"
-        "### PR git diff (binary/parquet excluded)\n"
-        f"```diff\n{diff_text}\n```"
+def _fetch_available_models(models_url: str, api_key: str) -> list[str]:
+    req = urllib.request.Request(
+        models_url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+        method="GET",
     )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        err_body = _read_http_error_body(exc)
+        print(
+            f"Model discovery failed: HTTP {exc.code} on {_safe_url_path(models_url)} -> {err_body}",
+            file=sys.stderr,
+        )
+        return []
+    except Exception as exc:
+        print(f"Model discovery failed on {_safe_url_path(models_url)}: {exc}", file=sys.stderr)
+        return []
+
+    items = payload.get("data", []) if isinstance(payload, dict) else []
+    model_ids = [
+        str(item["id"]).strip()
+        for item in items
+        if isinstance(item, dict) and item.get("id")
+    ]
+    print(f"EVREN available model IDs ({len(model_ids)}): {model_ids}", file=sys.stderr)
+    return model_ids
+
+
+def _post_chat_completions(
+    chat_url: str,
+    api_key: str,
+    model_name: str,
+    user_content: str,
+) -> dict:
     payload = {
         "model": model_name,
         "temperature": 0.0,
@@ -105,12 +185,13 @@ def _call_evren_auditor(base_url: str, api_key: str, model_name: str, diff_text:
     }
 
     req = urllib.request.Request(
-        endpoint,
+        chat_url,
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "pitgate-ci-auditor/0.1",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
         },
         method="POST",
     )
@@ -127,6 +208,55 @@ def _call_evren_auditor(base_url: str, api_key: str, model_name: str, diff_text:
     if not isinstance(result, dict):
         raise ValueError("Auditor response JSON must be an object")
     return result
+
+
+def _call_evren_auditor(
+    base_url: str,
+    api_key: str,
+    model_name: str,
+    diff_text: str,
+    contracts_text: str,
+) -> dict:
+    chat_url, models_url = _resolve_endpoints(base_url)
+    user_content = (
+        "### specs/contracts.py\n"
+        f"```python\n{contracts_text}\n```\n\n"
+        "### PR git diff (binary/parquet excluded)\n"
+        f"```diff\n{diff_text}\n```"
+    )
+
+    try:
+        return _post_chat_completions(chat_url, api_key, model_name, user_content)
+    except urllib.error.HTTPError as exc:
+        err_body = _read_http_error_body(exc)
+        print(
+            f"EVREN API HTTPError: status={exc.code} path={_safe_url_path(chat_url)} "
+            f"model={model_name!r} body={err_body}",
+            file=sys.stderr,
+        )
+
+        if exc.code == 404:
+            available_models = _fetch_available_models(models_url, api_key)
+            case_match = next(
+                (m for m in available_models if m.lower() == model_name.lower() and m != model_name),
+                None,
+            )
+            if case_match is not None:
+                print(
+                    f"Retrying once with case-matched EVREN model ID: {case_match!r}",
+                    file=sys.stderr,
+                )
+                try:
+                    return _post_chat_completions(chat_url, api_key, case_match, user_content)
+                except urllib.error.HTTPError as retry_exc:
+                    retry_body = _read_http_error_body(retry_exc)
+                    print(
+                        f"EVREN API retry HTTPError: status={retry_exc.code} "
+                        f"path={_safe_url_path(chat_url)} model={case_match!r} body={retry_body}",
+                        file=sys.stderr,
+                    )
+                    raise
+        raise
 
 
 def _post_pr_comment(repo: str, pr_number: str, github_token: str, audit_result: dict) -> None:
@@ -163,7 +293,7 @@ def _post_pr_comment(repo: str, pr_number: str, github_token: str, audit_result:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "Content-Type": "application/json",
-            "User-Agent": "pitgate-ci-auditor/0.1",
+            "User-Agent": USER_AGENT,
         },
         method="POST",
     )
