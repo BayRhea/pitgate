@@ -22,9 +22,15 @@ if str(_SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(_SRC_ROOT))
 
 from pitgate.attestation.eas import (
+    PITGATE_EAS_SCHEMA,
+    ZERO_ADDRESS,
     ZERO_BYTES32,
+    build_attest_calldata,
     build_easscan_form_fields,
     build_eip712_offchain_draft,
+    build_get_schema_calldata,
+    build_register_schema_calldata,
+    compute_eas_schema_uid,
     decode_pitgate_attestation_data,
     load_real_market_audit_reference,
     payload_from_certificate,
@@ -71,6 +77,25 @@ def prepare_eas_bundle(
     if decoded != payload:
         raise RuntimeError("ABI encode/decode round-trip verification failed")
 
+    deterministic_schema_uid = compute_eas_schema_uid(
+        PITGATE_EAS_SCHEMA,
+        ZERO_ADDRESS,
+        True,
+    )
+    resolved_schema_uid = (
+        deterministic_schema_uid if schema_uid == ZERO_BYTES32 else schema_uid
+    )
+    register_calldata = build_register_schema_calldata(
+        PITGATE_EAS_SCHEMA,
+        ZERO_ADDRESS,
+        True,
+    )
+    get_schema_calldata = build_get_schema_calldata(resolved_schema_uid)
+    attest_calldata = build_attest_calldata(
+        payload,
+        schema_uid=resolved_schema_uid,
+    )
+
     eip712_draft = build_eip712_offchain_draft(
         payload,
         schema_uid=schema_uid,
@@ -79,6 +104,10 @@ def prepare_eas_bundle(
     return {
         "status": "UNSIGNED_DRAFT",
         "source": source_meta,
+        "schemaUid": resolved_schema_uid,
+        "registerCalldata": register_calldata,
+        "getSchemaCalldata": get_schema_calldata,
+        "attestCalldata": attest_calldata,
         "easscanForm": form,
         "eip712OffchainDraft": eip712_draft,
     }
@@ -93,10 +122,15 @@ def _format_human_summary(bundle: dict[str, Any]) -> str:
         f"EAS Contract     : {form['easContract']}",
         f"SchemaRegistry   : {form['schemaRegistryContract']}",
         f"Create Schema URL: {form['easscanCreateSchemaUrl']}",
+        f"Schema UID       : {bundle['schemaUid']}",
         f"Revocable        : {form['revocable']}",
         "",
         "--- Exact EAS Schema String (copy-paste into SchemaRegistry) ---",
         form["schema"],
+        "",
+        "--- Deterministic Calldata (Base Sepolia SchemaRegistry & EAS) ---",
+        f"  registerCalldata : {bundle['registerCalldata']}",
+        f"  attestCalldata   : {bundle['attestCalldata']}",
         "",
         "--- Exact 6 Schema Field Values (copy-paste into EASScan Attest) ---",
     ]

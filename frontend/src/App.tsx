@@ -4,6 +4,7 @@ import {
   Database,
   FileCheck2,
   LayoutDashboard,
+  Link2,
   Moon,
   Radio,
   Shield,
@@ -19,6 +20,7 @@ import { ByoLlmPanel } from "./components/ByoLlmPanel";
 import { CertificatePanel } from "./components/CertificatePanel";
 import { CertificateVerifier } from "./components/CertificateVerifier";
 import { ClusterShapChart } from "./components/ClusterShapChart";
+import { EasAttestationPanel } from "./components/EasAttestationPanel";
 import { FunnelTable } from "./components/FunnelTable";
 import { WhatIfSimulator } from "./components/WhatIfSimulator";
 import {
@@ -38,7 +40,7 @@ import type {
   WhatIfResult,
 } from "./types/pitgate";
 
-type ActiveTab = "dashboard" | "verifier";
+type ActiveTab = "dashboard" | "verifier" | "eas";
 
 export default function App() {
   const [darkMode, setDarkMode] = useState(true);
@@ -343,10 +345,26 @@ export default function App() {
             <FileCheck2 className="h-3.5 w-3.5" />
             WebCrypto SHA-256 Verifier
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "eas"}
+            onClick={() => setActiveTab("eas")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+              activeTab === "eas"
+                ? "bg-emerald-600 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            }`}
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            Base Sepolia EAS
+          </button>
         </div>
 
         {activeTab === "verifier" ? (
           <CertificateVerifier />
+        ) : activeTab === "eas" ? (
+          <EasAttestationPanel activeCertificate={activeCertificate} />
         ) : (
           <>
             {/* Point-in-Time Status Strip */}

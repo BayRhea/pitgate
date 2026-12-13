@@ -208,6 +208,17 @@ PitGate publishes Open Agentic Web / Doorframe discovery manifests parity-checke
 
 ---
 
+## Base Sepolia EAS On-Chain Attestation (`$0` Testnet)
+
+PitGate supports deterministic **Ethereum Attestation Service (EAS)** anchoring of audit certificates on **Base Sepolia** (`chainId = 84532`, `0x14a34`) with zero private keys and zero Web3 library bloat:
+
+- **Contracts:** SchemaRegistry `0x4200000000000000000000000000000000000020`, EAS `0x4200000000000000000000000000000000000021`.
+- **Canonical Schema & Deterministic `schemaUID`:** `bytes32 certificateSha256, string modelId, string auditStatus, string datasetSha256, uint64 auditedAtUnix, string policyVersion` -> `0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1` (`keccak256(abi.encodePacked(schema, 0x00..00, true))`).
+- **2-Click Browser Signing:** Open the **Base Sepolia EAS** tab at https://bayrhea.github.io/pitgate/ to connect MetaMask (`window.ethereum` EIP-1193), verify/register the schema, and submit an on-chain attestation directly from your browser (strictly fail-closed on non-Base-Sepolia networks).
+- **CLI Preparation & Cold-Start Verifier:** Run `python scripts/prepare_eas_attestation.py --json` to generate deterministic `schemaUid`, `registerCalldata`, `attestCalldata`, and an unsigned EIP-712 Off-Chain v2 draft for `exp4_honest_causal` (no on-chain `attestationUid` is fabricated prior to wallet confirmation).
+
+---
+
 ## Zero-Trust Security & Governance
 
 - **Fail-Closed Artifact Loading:** `FunnelPredictor.from_artifact_dir` verifies `status == "APPROVED"` and recomputes SHA-256 digests (`artifact_sha256`, `certificate_sha256`, `feature_schema_sha256`) before serving. Missing, `REJECTED`, or tampered bundles raise `RuntimeError` / HTTP `503`.

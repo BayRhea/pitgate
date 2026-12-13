@@ -84,10 +84,156 @@ EAS_OFFCHAIN_ATTEST_TYPES: dict[str, list[dict[str, str]]] = {
 
 _ABI_HEAD_BYTES: int = 192  # 6 slots * 32 bytes
 _UINT64_MAX: int = (1 << 64) - 1
+_UINT256_MAX: int = (1 << 256) - 1
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _BYTES32_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 _ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _VALID_AUDIT_STATUSES = frozenset({"APPROVED", "REJECTED"})
+
+# ---------------------------------------------------------------------------
+# Pure Python Ethereum Keccak-256 (0x01 padding; NOT NIST SHA3-256 0x06)
+# ---------------------------------------------------------------------------
+_MASK64: int = (1 << 64) - 1
+_KECCAK_RC: tuple[int, ...] = (
+    0x0000000000000001,
+    0x0000000000008082,
+    0x800000000000808A,
+    0x8000000080008000,
+    0x000000000000808B,
+    0x0000000080000001,
+    0x8000000080008081,
+    0x8000000000008009,
+    0x000000000000008A,
+    0x0000000000000088,
+    0x0000000080008009,
+    0x000000008000000A,
+    0x000000008000808B,
+    0x800000000000008B,
+    0x8000000000008089,
+    0x8000000000008003,
+    0x8000000000008002,
+    0x8000000000000080,
+    0x000000000000800A,
+    0x800000008000000A,
+    0x8000000080008081,
+    0x8000000000008080,
+    0x0000000080000001,
+    0x8000000080008008,
+)
+_KECCAK_ROTATIONS: tuple[tuple[int, ...], ...] = (
+    (0, 36, 3, 41, 18),
+    (1, 44, 10, 45, 2),
+    (62, 6, 43, 15, 61),
+    (28, 55, 25, 21, 56),
+    (27, 20, 39, 8, 14),
+)
+
+
+def _rotl64(value: int, shift: int) -> int:
+    if shift == 0:
+        return value
+    return ((value << shift) | (value >> (64 - shift))) & _MASK64
+
+
+def _keccak_f1600(state: list[int]) -> None:
+    """In-place 24-round Keccak-f[1600] permutation on 25 uint64 lanes (index = x + 5*y)."""
+    for rc in _KECCAK_RC:
+        # Theta
+        c = [
+            state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20]
+            for x in range(5)
+        ]
+        d = [c[(x - 1) % 5] ^ _rotl64(c[(x + 1) % 5], 1) for x in range(5)]
+        for x in range(5):
+            dx = d[x]
+            state[x] ^= dx
+            state[x + 5] ^= dx
+            state[x + 10] ^= dx
+            state[x + 15] ^= dx
+            state[x + 20] ^= dx
+
+        # Rho and Pi
+        b = [0] * 25
+        for x in range(5):
+            for y in range(5):
+                b[y + 5 * ((2 * x + 3 * y) % 5)] = _rotl64(
+                    state[x + 5 * y], _KECCAK_ROTATIONS[x][y]
+                )
+
+        # Chi
+        for y in range(5):
+            row = 5 * y
+            b0, b1, b2, b3, b4 = (
+                b[row],
+                b[row + 1],
+                b[row + 2],
+                b[row + 3],
+                b[row + 4],
+            )
+            state[row] = b0 ^ ((~b1 & _MASK64) & b2)
+            state[row + 1] = b1 ^ ((~b2 & _MASK64) & b3)
+            state[row + 2] = b2 ^ ((~b3 & _MASK64) & b4)
+            state[row + 3] = b3 ^ ((~b4 & _MASK64) & b0)
+            state[row + 4] = b4 ^ ((~b0 & _MASK64) & b1)
+
+        # Iota
+        state[0] ^= rc
+
+
+def keccak256(data: bytes | bytearray | memoryview) -> bytes:
+    """Compute Ethereum-standard Keccak-256 (rate=136 bytes, 0x01 pad10*1)."""
+    raw = bytes(data)
+    rate = 136
+    rem = len(raw) % rate
+    pad_len = rate - rem
+    if pad_len == 1:
+        padded = raw + b"\x81"
+    else:
+        padded = raw + b"\x01" + (b"\x00" * (pad_len - 2)) + b"\x80"
+
+    state = [0] * 25
+    for offset in range(0, len(padded), rate):
+        block = padded[offset : offset + rate]
+        for lane_idx in range(17):  # 136 / 8 = 17 lanes
+            lane = int.from_bytes(
+                block[lane_idx * 8 : (lane_idx + 1) * 8],
+                byteorder="little",
+                signed=False,
+            )
+            state[lane_idx] ^= lane
+        _keccak_f1600(state)
+
+    out = bytearray()
+    for lane_idx in range(4):  # 32 bytes = 4 lanes
+        out.extend(state[lane_idx].to_bytes(8, byteorder="little", signed=False))
+    return bytes(out)
+
+
+def keccak256_hex(data: bytes | bytearray | memoryview) -> str:
+    """Return `0x`-prefixed lowercase hex digest of Ethereum Keccak-256."""
+    return "0x" + keccak256(data).hex()
+
+
+def function_selector(signature: str) -> str:
+    """Derive 4-byte Solidity function selector (`0x` + 8 hex chars) via Keccak-256."""
+    return "0x" + keccak256(signature.encode("utf-8"))[:4].hex()
+
+
+def event_topic(signature: str) -> str:
+    """Derive 32-byte Solidity event topic0 (`0x` + 64 hex chars) via Keccak-256."""
+    return keccak256_hex(signature.encode("utf-8"))
+
+
+# Canonical EAS function & event signatures (derived directly from verified Keccak-256)
+EAS_REGISTER_SIGNATURE: str = "register(string,address,bool)"
+EAS_ATTEST_SIGNATURE: str = "attest((bytes32,(address,uint64,bool,bytes32,bytes,uint256)))"
+EAS_GET_SCHEMA_SIGNATURE: str = "getSchema(bytes32)"
+EAS_ATTESTED_EVENT_SIGNATURE: str = "Attested(address,address,bytes32,bytes32)"
+
+EAS_REGISTER_SELECTOR: str = function_selector(EAS_REGISTER_SIGNATURE)
+EAS_ATTEST_SELECTOR: str = function_selector(EAS_ATTEST_SIGNATURE)
+EAS_GET_SCHEMA_SELECTOR: str = function_selector(EAS_GET_SCHEMA_SIGNATURE)
+EAS_ATTESTED_EVENT_TOPIC: str = event_topic(EAS_ATTESTED_EVENT_SIGNATURE)
 
 
 def _normalize_bytes32(value: str, field_name: str) -> str:
@@ -127,10 +273,161 @@ def _require_uint64(value: Any, field_name: str) -> int:
     return value
 
 
+def _require_uint256(value: Any, field_name: str) -> int:
+    """Strictly validate an integer in `[0, 2^256 - 1]` (rejecting bools)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field_name} must be an integer")
+    if value < 0 or value > _UINT256_MAX:
+        raise ValueError(f"{field_name} must fit in uint256 [0, {_UINT256_MAX}]")
+    return value
+
+
 def _require_non_empty_str(value: Any, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} must be a non-empty string")
     return value
+
+
+def _encode_abi_bytes(raw: bytes) -> bytes:
+    """Encode a Solidity ABI dynamic `bytes` (32-byte length + 32-byte right-padded data)."""
+    length_word = len(raw).to_bytes(32, byteorder="big", signed=False)
+    rem = len(raw) % 32
+    pad = b"\x00" * ((32 - rem) % 32)
+    return length_word + raw + pad
+
+
+def compute_eas_schema_uid(
+    schema: str = PITGATE_EAS_SCHEMA,
+    resolver: str = ZERO_ADDRESS,
+    revocable: bool = True,
+) -> str:
+    """Compute deterministic EAS `schemaUID = keccak256(abi.encodePacked(schema, resolver, revocable))`.
+
+    Matches `SchemaRegistry._getUID(SchemaRecord)` in Ethereum Attestation Service:
+    `utf8(schema) + 20-byte resolver + 1-byte revocable (0x01 or 0x00)`.
+    """
+    _require_non_empty_str(schema, "schema")
+    norm_resolver = _require_address(resolver, "resolver")
+    if not isinstance(revocable, bool):
+        raise ValueError("revocable must be a boolean")
+    packed = (
+        schema.encode("utf-8")
+        + bytes.fromhex(norm_resolver[2:])
+        + (b"\x01" if revocable else b"\x00")
+    )
+    return keccak256_hex(packed)
+
+
+PITGATE_EAS_SCHEMA_UID: str = compute_eas_schema_uid(
+    PITGATE_EAS_SCHEMA, ZERO_ADDRESS, True
+)
+
+
+def build_register_schema_calldata(
+    schema: str = PITGATE_EAS_SCHEMA,
+    resolver: str = ZERO_ADDRESS,
+    revocable: bool = True,
+) -> str:
+    """Build ABI calldata for `SchemaRegistry.register(string,address,bool)` (`0x60d7a278`).
+
+    Layout after 4-byte selector:
+    - Word 0: `0x60` (96-byte offset to dynamic `string schema`)
+    - Word 1: `address resolver` (left-padded with 12 zero bytes)
+    - Word 2: `bool revocable` (31 zero bytes + 0x01/0x00)
+    - Tail:   `uint256 len(schema)` + right-padded UTF-8 bytes
+    """
+    _require_non_empty_str(schema, "schema")
+    norm_resolver = _require_address(resolver, "resolver")
+    if not isinstance(revocable, bool):
+        raise ValueError("revocable must be a boolean")
+
+    word_0 = (96).to_bytes(32, byteorder="big", signed=False)
+    word_1 = (b"\x00" * 12) + bytes.fromhex(norm_resolver[2:])
+    word_2 = (b"\x00" * 31) + (b"\x01" if revocable else b"\x00")
+    tail = _encode_abi_bytes(schema.encode("utf-8"))
+    return EAS_REGISTER_SELECTOR + (word_0 + word_1 + word_2 + tail).hex()
+
+
+def build_get_schema_calldata(schema_uid: str = PITGATE_EAS_SCHEMA_UID) -> str:
+    """Build ABI calldata for `SchemaRegistry.getSchema(bytes32)` (`0xa2ea7c6e`)."""
+    norm_uid = _require_prefixed_bytes32(schema_uid, "schema_uid", allow_zero=False)
+    return EAS_GET_SCHEMA_SELECTOR + norm_uid[2:]
+
+
+def build_attest_calldata(
+    payload: PitGateAttestationPayload | None = None,
+    *,
+    schema_uid: str = PITGATE_EAS_SCHEMA_UID,
+    encoded_data: str | None = None,
+    recipient: str = ZERO_ADDRESS,
+    expiration_time: int = 0,
+    revocable: bool = True,
+    ref_uid: str = ZERO_BYTES32,
+    value: int = 0,
+) -> str:
+    """Build ABI calldata for `EAS.attest((bytes32,(address,uint64,bool,bytes32,bytes,uint256)))` (`0xf17325e7`).
+
+    Layout after 4-byte selector:
+    - Word 0: `0x20` (outer dynamic tuple `AttestationRequest` offset)
+    - Word 1: `bytes32 schema`
+    - Word 2: `0x40` (inner dynamic tuple `AttestationRequestData` offset relative to Word 1)
+    - Word 3: `address recipient`
+    - Word 4: `uint64 expirationTime`
+    - Word 5: `bool revocable`
+    - Word 6: `bytes32 refUID`
+    - Word 7: `0xc0` (`bytes data` offset relative to Word 3)
+    - Word 8: `uint256 value`
+    - Tail:   `uint256 len(data)` + right-padded `data` bytes
+    """
+    norm_schema = _require_prefixed_bytes32(schema_uid, "schema_uid", allow_zero=False)
+    norm_recipient = _require_address(recipient, "recipient")
+    norm_expiration = _require_uint64(expiration_time, "expiration_time")
+    if not isinstance(revocable, bool):
+        raise ValueError("revocable must be a boolean")
+    norm_ref_uid = _require_prefixed_bytes32(ref_uid, "ref_uid", allow_zero=True)
+    norm_value = _require_uint256(value, "value")
+
+    if payload is not None:
+        derived_hex = encode_pitgate_attestation_data(payload)
+        if encoded_data is not None and encoded_data.lower() != derived_hex.lower():
+            raise ValueError("encoded_data does not match provided payload")
+        data_hex = derived_hex
+    elif encoded_data is not None:
+        if not isinstance(encoded_data, str) or not encoded_data.startswith("0x"):
+            raise ValueError("encoded_data must be a 0x-prefixed hex string")
+        data_hex = encoded_data
+    else:
+        raise ValueError("Either payload or encoded_data must be provided")
+
+    try:
+        data_bytes = bytes.fromhex(data_hex[2:])
+    except ValueError as exc:
+        raise ValueError("encoded_data contains invalid hex characters") from exc
+
+    word_0 = (0x20).to_bytes(32, byteorder="big", signed=False)
+    word_1 = bytes.fromhex(norm_schema[2:])
+    word_2 = (0x40).to_bytes(32, byteorder="big", signed=False)
+    word_3 = (b"\x00" * 12) + bytes.fromhex(norm_recipient[2:])
+    word_4 = (b"\x00" * 24) + norm_expiration.to_bytes(8, byteorder="big", signed=False)
+    word_5 = (b"\x00" * 31) + (b"\x01" if revocable else b"\x00")
+    word_6 = bytes.fromhex(norm_ref_uid[2:])
+    word_7 = (0xC0).to_bytes(32, byteorder="big", signed=False)
+    word_8 = norm_value.to_bytes(32, byteorder="big", signed=False)
+    tail = _encode_abi_bytes(data_bytes)
+
+    body = (
+        word_0
+        + word_1
+        + word_2
+        + word_3
+        + word_4
+        + word_5
+        + word_6
+        + word_7
+        + word_8
+        + tail
+    )
+    return EAS_ATTEST_SELECTOR + body.hex()
 
 
 @dataclass(frozen=True)
