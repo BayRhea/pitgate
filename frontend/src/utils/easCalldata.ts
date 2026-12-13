@@ -80,6 +80,26 @@ export interface EthereumProvider {
   removeListener?(event: string, listener: (...args: unknown[]) => void): void;
 }
 
+export interface ConfirmedEasAttestationRecord {
+  readonly status: "CONFIRMED_ONCHAIN";
+  readonly network: string;
+  readonly chainId: number;
+  readonly easContract: string;
+  readonly schemaRegistryContract: string;
+  readonly schemaUid: string;
+  readonly attestationUid: string;
+  readonly txHash: string;
+  readonly certificateSha256: string;
+  readonly modelId: string;
+  readonly auditStatus: "APPROVED" | "REJECTED";
+  readonly datasetSha256: string;
+  readonly auditedAtUnix: number;
+  readonly policyVersion: string;
+  readonly easscanUrl: string;
+  readonly easscanSchemaUrl: string;
+  readonly basescanTxUrl: string;
+}
+
 // Verified 4h Hyperliquid `exp4_honest_causal` reference from REAL_MARKET_AUDIT.md
 export const REAL_MARKET_EXP4_PAYLOAD: PitGateEasPayload = {
   certificateSha256:
@@ -91,6 +111,33 @@ export const REAL_MARKET_EXP4_PAYLOAD: PitGateEasPayload = {
   auditedAtUnix: 1797150091,
   policyVersion: "v0.1:d30145eff8240bff",
 };
+
+// Live confirmed Base Sepolia EAS attestation for the 4h Hyperliquid real-market audit
+export const CONFIRMED_REAL_MARKET_4H_ATTESTATION: ConfirmedEasAttestationRecord =
+  {
+    status: "CONFIRMED_ONCHAIN",
+    network: BASE_SEPOLIA_NETWORK_NAME,
+    chainId: BASE_SEPOLIA_CHAIN_ID,
+    easContract: BASE_SEPOLIA_EAS_CONTRACT,
+    schemaRegistryContract: BASE_SEPOLIA_SCHEMA_REGISTRY,
+    schemaUid: PITGATE_EAS_SCHEMA_UID,
+    attestationUid:
+      "0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa",
+    txHash:
+      "0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97",
+    certificateSha256: REAL_MARKET_EXP4_PAYLOAD.certificateSha256,
+    modelId: REAL_MARKET_EXP4_PAYLOAD.modelId,
+    auditStatus: REAL_MARKET_EXP4_PAYLOAD.auditStatus,
+    datasetSha256: REAL_MARKET_EXP4_PAYLOAD.datasetSha256,
+    auditedAtUnix: REAL_MARKET_EXP4_PAYLOAD.auditedAtUnix,
+    policyVersion: REAL_MARKET_EXP4_PAYLOAD.policyVersion,
+    easscanUrl:
+      "https://base-sepolia.easscan.org/attestation/view/0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa",
+    easscanSchemaUrl:
+      "https://base-sepolia.easscan.org/schema/view/0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1",
+    basescanTxUrl:
+      "https://sepolia.basescan.org/tx/0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97",
+  };
 
 const HEX64_RE = /^[0-9a-fA-F]{64}$/;
 const BYTES32_RE = /^0x[0-9a-fA-F]{64}$/;
