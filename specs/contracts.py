@@ -57,6 +57,13 @@ class BarRecord(BaseModel):
         return self
 
 
+OPTIONAL_UNCERTAINTY_METRIC_FIELDS: tuple[str, ...] = (
+    "n_effective_holdout",
+    "ece_ci_95",
+    "sharpe_se",
+)
+
+
 class FirewallMetrics(BaseModel):
     """Quantitative metrics evaluated against specs/audit_policy.yaml."""
 
@@ -71,6 +78,21 @@ class FirewallMetrics(BaseModel):
     avg_uniqueness: float = Field(..., ge=0.0, le=1.0)
     holdout_sharpe: float
     holdout_auc: float = Field(..., ge=0.0, le=1.0)
+    n_effective_holdout: float | None = Field(default=None, ge=0.0)
+    ece_ci_95: tuple[float, float] | None = Field(default=None)
+    sharpe_se: float | None = Field(default=None, ge=0.0)
+
+    @field_validator("ece_ci_95")
+    @classmethod
+    def _validate_ece_ci_95(
+        cls, v: tuple[float, float] | None
+    ) -> tuple[float, float] | None:
+        if v is None:
+            return None
+        lo, hi = float(v[0]), float(v[1])
+        if not (0.0 <= lo <= hi <= 1.0):
+            raise ValueError("ece_ci_95 must satisfy 0.0 <= low <= high <= 1.0")
+        return (lo, hi)
 
 
 class AuditCertificate(BaseModel):

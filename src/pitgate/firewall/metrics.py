@@ -243,6 +243,80 @@ def compute_holdout_auc(y_true: np.ndarray, y_prob: np.ndarray) -> float:
     return float(np.clip(roc_auc_score(y, p), 0.0, 1.0))
 
 
+def compute_n_effective_holdout(
+    holdout_sample_weights: np.ndarray | None,
+    n_samples: int,
+    avg_uniqueness: float,
+) -> float | None:
+    """Compute overlap/uniqueness-weighted effective independent holdout sample count."""
+    if n_samples <= 0:
+        return None
+    if holdout_sample_weights is not None and len(holdout_sample_weights) > 0:
+        w = np.asarray(holdout_sample_weights, dtype=np.float64)
+        w = w[np.isfinite(w)]
+        raw = float(np.sum(np.clip(w, 0.0, 1.0))) if len(w) > 0 else float(n_samples) * float(avg_uniqueness)
+    else:
+        raw = float(n_samples) * float(np.clip(avg_uniqueness, 0.0, 1.0))
+    return float(np.clip(raw, 1.0, float(n_samples)))
+
+
+def compute_ece_ci_95(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    *,
+    n_effective: float | None = None,
+    n_bins: int = 10,
+    n_boot: int = 400,
+    seed: int = 42,
+) -> tuple[float, float] | None:
+    """Compute deterministic 95% bootstrap uncertainty interval for holdout ECE.
+
+    Uses effective sample size `max(10, round(n_effective))` to avoid artificially
+    narrow confidence intervals under overlapping Triple-Barrier labels.
+    """
+    y = np.asarray(y_true, dtype=np.float64)
+    p = np.clip(np.asarray(y_prob, dtype=np.float64), 0.0, 1.0)
+    n = len(y)
+    if n == 0:
+        return None
+
+    m = max(10, int(round(n_effective))) if n_effective is not None else max(10, n)
+    rng = np.random.default_rng(seed)
+    boot_eces = np.empty(n_boot, dtype=np.float64)
+    for b in range(n_boot):
+        idx = rng.integers(0, n, size=m)
+        boot_eces[b] = compute_ece(y[idx], p[idx], n_bins=n_bins)
+
+    lo, hi = np.quantile(boot_eces, [0.025, 0.975])
+    lo_f = float(np.clip(lo, 0.0, 1.0))
+    hi_f = float(np.clip(hi, lo_f, 1.0))
+    return (round(lo_f, 6), round(hi_f, 6))
+
+
+def compute_sharpe_se(
+    annualized_sharpe: float,
+    event_times: pd.Series | np.ndarray,
+) -> float | None:
+    """Compute Lo (2002) annualized Sharpe standard error `sqrt((1 + 0.5 * SR^2) / T_years)`.
+
+    Returns `None` safely if the holdout span `T_years <= 0` or has insufficient timestamps.
+    """
+    if not math.isfinite(annualized_sharpe):
+        return None
+    ts = pd.DatetimeIndex(pd.to_datetime(event_times, utc=True)).as_unit("us")
+    ts_us = ts.asi8
+    if len(ts_us) < 2:
+        return None
+    span_us = int(np.max(ts_us)) - int(np.min(ts_us))
+    if span_us <= 0:
+        return None
+    t_years = float(span_us) / (365.0 * 24.0 * 3600.0 * 1_000_000.0)
+    if t_years <= 0.0:
+        return None
+    se = math.sqrt((1.0 + 0.5 * (float(annualized_sharpe) ** 2)) / t_years)
+    return round(float(se), 6)
+
+
 def build_firewall_metrics(
     *,
     is_trial_scores: np.ndarray,
@@ -256,6 +330,7 @@ def build_firewall_metrics(
     avg_uniqueness: float,
     decision_threshold: float = 0.50,
     holdout_passed_gate: np.ndarray | None = None,
+    holdout_sample_weights: np.ndarray | None = None,
 ) -> FirewallMetrics:
     """Compute all quantitative metrics and validate via `FirewallMetrics` contract."""
     pbo = compute_pbo(is_trial_scores, oos_trial_scores)
@@ -280,6 +355,24 @@ def build_firewall_metrics(
     )
     holdout_auc = compute_holdout_auc(holdout_y, holdout_calibrated_probs)
 
+    n_eff = compute_n_effective_holdout(
+        holdout_sample_weights=holdout_sample_weights,
+        n_samples=len(holdout_y),
+        avg_uniqueness=avg_uniqueness,
+    )
+    ece_ci = compute_ece_ci_95(
+        holdout_y,
+        holdout_calibrated_probs,
+        n_effective=n_eff,
+        n_bins=10,
+        n_boot=400,
+        seed=42,
+    )
+    sharpe_se = compute_sharpe_se(
+        annualized_sharpe=holdout_sharpe,
+        event_times=holdout_event_times,
+    )
+
     return FirewallMetrics(
         pbo=round(float(pbo), 6),
         dsr=round(float(dsr), 6),
@@ -290,4 +383,7 @@ def build_firewall_metrics(
         avg_uniqueness=round(float(np.clip(avg_uniqueness, 0.0, 1.0)), 6),
         holdout_sharpe=round(float(holdout_sharpe), 6),
         holdout_auc=round(float(holdout_auc), 6),
+        n_effective_holdout=round(float(n_eff), 6) if n_eff is not None else None,
+        ece_ci_95=ece_ci,
+        sharpe_se=sharpe_se,
     )
