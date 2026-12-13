@@ -55,6 +55,9 @@ deploy = [
     "modal>=0.73.0",
 ]
 
+[project.scripts]
+pitgate = "pitgate.cli:main"
+
 [project.urls]
 Homepage = "https://bayrhea.github.io/pitgate/"
 Repository = "https://github.com/bayrhea/pitgate"
