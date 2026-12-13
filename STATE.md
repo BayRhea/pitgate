@@ -6,5 +6,5 @@
 - **Task 2B (Overfitting Firewall: CPCV, Calibrator, Metrics, Gate + Tests):** DONE (merged to `main`)
 - **Task 3A (Explainable Pre-LLM Funnel, C++ SHAP, Bounded What-If, Demo Artifact Builder):** DONE (merged to `main`)
 - **Task 3B (Modal REST/MCP Serving, Benchmarks, Funnel Tests):** DONE (merged to `main`)
-- **Task 4A (Zero-LLM Frontend Dashboard SPA):** DONE (local commit on `feat/task-4-frontend-readme`)
-- **Task 4B (README Refresh, Live Demo, PR):** PENDING
+- **Task 4A (Zero-LLM Frontend Dashboard SPA):** DONE (PR #4 opened on `feat/task-4-frontend-readme`)
+- **Task 4B (Flagship README, Frontend Build CI, PR #4):** DONE (Görev 4A & 4B tamamlandı / PR #4 açıldı)
