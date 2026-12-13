@@ -43,7 +43,9 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
   const [mode, setMode] = useState<OperatingMode>("offline");
-  const [apiBaseUrl, setApiBaseUrl] = useState("http://localhost:8000");
+  const [apiBaseUrl, setApiBaseUrl] = useState(
+    "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run"
+  );
   const [asOfTime, setAsOfTime] = useState(SAMPLE_AS_OF_TIME);
   const [threshold, setThreshold] = useState(0.65);
 
@@ -271,7 +273,7 @@ export default function App() {
                 aria-label="PitGate API Base URL"
                 value={apiBaseUrl}
                 onChange={(e) => setApiBaseUrl(e.target.value)}
-                placeholder="http://localhost:8000"
+                placeholder="https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run"
                 className="w-44 bg-transparent px-2 py-1 font-mono text-xs text-slate-800 outline-none dark:text-slate-100 sm:w-52"
               />
               <button
@@ -384,7 +386,7 @@ export default function App() {
         {apiError && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-800 dark:text-rose-200"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-800 dark:border-red-800/70 dark:bg-red-950/60 dark:text-red-200"
           >
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
