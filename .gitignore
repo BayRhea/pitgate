@@ -225,3 +225,7 @@ __marimo__/
 # PitGate generated local model artifacts
 artifacts/
 
+# Frontend dependencies & build outputs
+node_modules/
+frontend/dist/
+
