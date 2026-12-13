@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import time
 from typing import Any
 
 import httpx
@@ -145,6 +146,7 @@ class HyperliquidAdapter(BaseDataAdapter):
 
     Uses candle close timestamp `T` (never open timestamp `t`) as `event_time`
     to guarantee zero look-ahead bias, normalized to UTC microseconds.
+    Automatically drops any unclosed live candle where `event_time > reference_time`.
     """
 
     INFO_URL = "https://api.hyperliquid.xyz/info"
@@ -154,15 +156,146 @@ class HyperliquidAdapter(BaseDataAdapter):
         info_url: str = INFO_URL,
         timeout: float = 20.0,
         client: httpx.Client | None = None,
+        reference_time: datetime | pd.Timestamp | str | None = None,
+        max_retries: int = 6,
+        backoff_base_seconds: float = 2.0,
+        request_delay_s: float = 0.35,
+        max_funding_pages: int = 200,
     ) -> None:
         self.info_url = info_url
         self.timeout = timeout
         self._external_client = client
+        self.reference_time = (
+            normalize_utc_us_timestamp(reference_time)
+            if reference_time is not None
+            else None
+        )
+        self.max_retries = max(1, int(max_retries))
+        self.backoff_base_seconds = max(0.0, float(backoff_base_seconds))
+        self.request_delay_s = max(0.0, float(request_delay_s))
+        self.max_funding_pages = max(1, int(max_funding_pages))
+        self.last_dropped_unclosed_count: int = 0
+        self.last_dropped_unclosed_by_symbol: dict[str, int] = {}
+
+    def _resolve_reference_time(
+        self,
+        override: datetime | pd.Timestamp | str | None = None,
+    ) -> pd.Timestamp:
+        if override is not None:
+            return normalize_utc_us_timestamp(override)
+        if self.reference_time is not None:
+            return normalize_utc_us_timestamp(self.reference_time)
+        return normalize_utc_us_timestamp(datetime.now(timezone.utc))
+
+    @staticmethod
+    def _parse_retry_after_seconds(resp: httpx.Response | None) -> float | None:
+        if resp is None:
+            return None
+        header = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
+        if not header:
+            return None
+        try:
+            val = float(header.strip())
+            return max(0.0, val)
+        except ValueError:
+            return None
 
     def _post_info(self, client: httpx.Client, payload: dict[str, Any]) -> Any:
-        resp = client.post(self.info_url, json=payload)
-        resp.raise_for_status()
-        return resp.json()
+        last_exc: Exception | None = None
+        for attempt in range(self.max_retries):
+            retry_after: float | None = None
+            try:
+                resp = client.post(self.info_url, json=payload)
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code if exc.response is not None else 0
+                if status not in (429,) and status < 500:
+                    raise
+                retry_after = self._parse_retry_after_seconds(exc.response)
+                last_exc = exc
+            except (httpx.TransportError, httpx.TimeoutException) as exc:
+                last_exc = exc
+
+            if attempt + 1 < self.max_retries:
+                if retry_after is not None:
+                    delay = retry_after
+                elif self.backoff_base_seconds > 0.0:
+                    delay = self.backoff_base_seconds * (2**attempt)
+                else:
+                    delay = 0.0
+                if delay > 0.0:
+                    time.sleep(delay)
+
+        assert last_exc is not None
+        raise last_exc
+
+    def _fetch_funding_history(
+        self,
+        client: httpx.Client,
+        coin: str,
+        start_ms: int,
+        end_ms: int,
+        ref_ts: pd.Timestamp,
+    ) -> pd.DataFrame:
+        funding_rows: list[dict[str, Any]] = []
+        cursor_ms = start_ms
+
+        for page_idx in range(self.max_funding_pages):
+            if cursor_ms > end_ms:
+                break
+            if page_idx > 0 and self.request_delay_s > 0.0:
+                time.sleep(self.request_delay_s)
+            funding_payload = {
+                "type": "fundingHistory",
+                "coin": coin,
+                "startTime": cursor_ms,
+                "endTime": end_ms,
+            }
+            raw_funding = self._post_info(client, funding_payload)
+            if not raw_funding or not isinstance(raw_funding, list):
+                break
+
+            max_time_ms: int | None = None
+            for item in raw_funding:
+                if "time" not in item or "fundingRate" not in item:
+                    continue
+                t_ms = int(item["time"])
+                if max_time_ms is None or t_ms > max_time_ms:
+                    max_time_ms = t_ms
+                ts = pd.to_datetime(t_ms, unit="ms", utc=True).as_unit("us")
+                if ts <= ref_ts:
+                    funding_rows.append(
+                        {
+                            "event_time": ts,
+                            "funding_rate": float(item["fundingRate"]),
+                        }
+                    )
+
+            # Prevent infinite loops on empty, non-advancing, or terminal pages
+            if max_time_ms is None or max_time_ms < cursor_ms or max_time_ms >= end_ms:
+                break
+            next_cursor_ms = max_time_ms + 1
+            if next_cursor_ms <= cursor_ms:
+                break
+            cursor_ms = next_cursor_ms
+
+        if not funding_rows:
+            return pd.DataFrame(
+                {
+                    "event_time": pd.Series(dtype="datetime64[us, UTC]"),
+                    "funding_rate": pd.Series(dtype="float64"),
+                }
+            )
+
+        funding_df = (
+            pd.DataFrame(funding_rows)
+            .sort_values("event_time", kind="mergesort")
+            .drop_duplicates(subset=["event_time"], keep="last")
+            .reset_index(drop=True)
+        )
+        funding_df["event_time"] = normalize_utc_us_series(funding_df["event_time"])
+        return funding_df
 
     def _fetch_symbol_bars(
         self,
@@ -171,7 +304,8 @@ class HyperliquidAdapter(BaseDataAdapter):
         start_ms: int,
         end_ms: int,
         interval: str,
-    ) -> pd.DataFrame:
+        ref_ts: pd.Timestamp,
+    ) -> tuple[pd.DataFrame, int]:
         coin = symbol.strip().upper()
         candles_payload = {
             "type": "candleSnapshot",
@@ -184,9 +318,10 @@ class HyperliquidAdapter(BaseDataAdapter):
         }
         raw_candles = self._post_info(client, candles_payload)
         if not raw_candles:
-            return self._empty_frame()
+            return self._empty_frame(), 0
 
         rows: list[dict[str, Any]] = []
+        dropped_unclosed = 0
         for candle in raw_candles:
             if "T" not in candle or candle["T"] is None:
                 raise ValueError(
@@ -194,6 +329,9 @@ class HyperliquidAdapter(BaseDataAdapter):
                     "refusing to fall back to open timestamp 't'."
                 )
             close_ts = pd.to_datetime(int(candle["T"]), unit="ms", utc=True).as_unit("us")
+            if close_ts > ref_ts:
+                dropped_unclosed += 1
+                continue
             rows.append(
                 {
                     "symbol": coin,
@@ -207,46 +345,32 @@ class HyperliquidAdapter(BaseDataAdapter):
                 }
             )
 
+        if not rows:
+            return self._empty_frame(), dropped_unclosed
+
         bars_df = pd.DataFrame(rows).sort_values("event_time", kind="mergesort").reset_index(drop=True)
         bars_df["event_time"] = normalize_utc_us_series(bars_df["event_time"])
 
-        funding_payload = {
-            "type": "fundingHistory",
-            "coin": coin,
-            "startTime": start_ms,
-            "endTime": end_ms,
-        }
-        raw_funding = self._post_info(client, funding_payload)
+        funding_df = self._fetch_funding_history(
+            client=client,
+            coin=coin,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            ref_ts=ref_ts,
+        )
 
-        if raw_funding:
-            funding_rows = [
-                {
-                    "event_time": pd.to_datetime(int(item["time"]), unit="ms", utc=True).as_unit("us"),
-                    "funding_rate": float(item["fundingRate"]),
-                }
-                for item in raw_funding
-                if "time" in item and "fundingRate" in item
-            ]
-            if funding_rows:
-                funding_df = (
-                    pd.DataFrame(funding_rows)
-                    .sort_values("event_time", kind="mergesort")
-                    .drop_duplicates(subset=["event_time"], keep="last")
-                )
-                funding_df["event_time"] = normalize_utc_us_series(funding_df["event_time"])
-                bars_df = pd.merge_asof(
-                    bars_df,
-                    funding_df,
-                    on="event_time",
-                    direction="backward",
-                )
-                bars_df["funding_rate"] = bars_df["funding_rate"].fillna(0.0)
-            else:
-                bars_df["funding_rate"] = 0.0
+        if not funding_df.empty:
+            bars_df = pd.merge_asof(
+                bars_df,
+                funding_df,
+                on="event_time",
+                direction="backward",
+            )
+            bars_df["funding_rate"] = bars_df["funding_rate"].fillna(0.0)
         else:
             bars_df["funding_rate"] = 0.0
 
-        return self._normalize_frame(bars_df)
+        return self._normalize_frame(bars_df), dropped_unclosed
 
     def fetch_bars(
         self,
@@ -254,14 +378,19 @@ class HyperliquidAdapter(BaseDataAdapter):
         start_time: datetime | pd.Timestamp | str | None = None,
         end_time: datetime | pd.Timestamp | str | None = None,
         interval: str = "1h",
+        reference_time: datetime | pd.Timestamp | str | None = None,
     ) -> pd.DataFrame:
+        self.last_dropped_unclosed_count = 0
+        self.last_dropped_unclosed_by_symbol = {}
+
         if not symbols:
             return self._empty_frame()
 
+        ref_ts = self._resolve_reference_time(reference_time)
         end_ts = (
             normalize_utc_us_timestamp(end_time)
             if end_time is not None
-            else pd.Timestamp(datetime.now(timezone.utc)).as_unit("us")
+            else ref_ts
         )
         start_ts = (
             normalize_utc_us_timestamp(start_time)
@@ -276,14 +405,28 @@ class HyperliquidAdapter(BaseDataAdapter):
 
         frames: list[pd.DataFrame] = []
         if self._external_client is not None:
-            for sym in symbols:
-                frame = self._fetch_symbol_bars(self._external_client, sym, start_ms, end_ms, interval)
+            for sym_idx, sym in enumerate(symbols):
+                if sym_idx > 0 and self.request_delay_s > 0.0:
+                    time.sleep(self.request_delay_s)
+                coin = sym.strip().upper()
+                frame, dropped = self._fetch_symbol_bars(
+                    self._external_client, coin, start_ms, end_ms, interval, ref_ts
+                )
+                self.last_dropped_unclosed_by_symbol[coin] = dropped
+                self.last_dropped_unclosed_count += dropped
                 if not frame.empty:
                     frames.append(frame)
         else:
             with httpx.Client(timeout=self.timeout) as client:
-                for sym in symbols:
-                    frame = self._fetch_symbol_bars(client, sym, start_ms, end_ms, interval)
+                for sym_idx, sym in enumerate(symbols):
+                    if sym_idx > 0 and self.request_delay_s > 0.0:
+                        time.sleep(self.request_delay_s)
+                    coin = sym.strip().upper()
+                    frame, dropped = self._fetch_symbol_bars(
+                        client, coin, start_ms, end_ms, interval, ref_ts
+                    )
+                    self.last_dropped_unclosed_by_symbol[coin] = dropped
+                    self.last_dropped_unclosed_count += dropped
                     if not frame.empty:
                         frames.append(frame)
 

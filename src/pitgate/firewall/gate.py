@@ -47,7 +47,11 @@ from pitgate.firewall.metrics import (
     build_firewall_metrics,
     compute_portfolio_bar_returns,
 )
-from specs.contracts import AuditCertificate, FirewallMetrics
+from specs.contracts import (
+    OPTIONAL_UNCERTAINTY_METRIC_FIELDS,
+    AuditCertificate,
+    FirewallMetrics,
+)
 
 def _resolve_default_policy_path() -> Path:
     """Resolve `specs/audit_policy.yaml` from repo root, falling back to packaged `specs`."""
@@ -202,6 +206,26 @@ def compute_dev_feature_quantiles(
     return quantiles
 
 
+def _serialize_certificate_payload(
+    cert: AuditCertificate,
+    *,
+    exclude_signature: bool = False,
+) -> dict[str, Any]:
+    """Dump AuditCertificate to JSON-compatible dict, omitting ONLY unset uncertainty fields.
+
+    Preserves exact backward compatibility with legacy certificates and browser
+    WebCrypto canonical SHA-256 verification.
+    """
+    exclude = {"certificate_sha256"} if exclude_signature else None
+    payload = cert.model_dump(mode="json", exclude=exclude)
+    metrics_dict = payload.get("metrics")
+    if isinstance(metrics_dict, dict):
+        for field_name in OPTIONAL_UNCERTAINTY_METRIC_FIELDS:
+            if metrics_dict.get(field_name) is None:
+                metrics_dict.pop(field_name, None)
+    return payload
+
+
 def sign_audit_certificate(
     *,
     status: str,
@@ -228,14 +252,14 @@ def sign_audit_certificate(
         issued_at_utc=ts,
         certificate_sha256=_PLACEHOLDER_SHA256,
     )
-    unsigned_payload = draft.model_dump(mode="json", exclude={"certificate_sha256"})
+    unsigned_payload = _serialize_certificate_payload(draft, exclude_signature=True)
     digest = _sha256_text(_canonical_json(unsigned_payload))
     return draft.model_copy(update={"certificate_sha256": digest})
 
 
 def verify_certificate_signature(cert: AuditCertificate) -> bool:
     """Verify the canonical SHA-256 signature of an `AuditCertificate`."""
-    unsigned_payload = cert.model_dump(mode="json", exclude={"certificate_sha256"})
+    unsigned_payload = _serialize_certificate_payload(cert, exclude_signature=True)
     expected = _sha256_text(_canonical_json(unsigned_payload))
     return cert.certificate_sha256 == expected
 
@@ -388,6 +412,7 @@ def run_firewall_audit(
         avg_uniqueness=avg_uniqueness,
         decision_threshold=decision_threshold,
         holdout_passed_gate=holdout_gate.passed_gate,
+        holdout_sample_weights=holdout_df["sample_weight"].to_numpy(dtype=np.float64),
     )
 
     reasons = evaluate_policy_gates(
@@ -459,7 +484,7 @@ def run_firewall_audit(
         out_dir.mkdir(parents=True, exist_ok=True)
         cert_path = out_dir / "audit_certificate.json"
         cert_path.write_text(
-            _canonical_json(certificate.model_dump(mode="json")),
+            _canonical_json(_serialize_certificate_payload(certificate, exclude_signature=False)),
             encoding="utf-8",
         )
 
