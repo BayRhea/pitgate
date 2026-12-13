@@ -8,6 +8,30 @@ version = "0.1.0"
 description = "Deterministic Overfitting Firewall & Explainable Pre-LLM Funnel for Autonomous AI & DeFi Agents."
 readme = "README.md"
 license = { text = "MIT" }
+authors = [{ name = "bayrhea" }]
+keywords = [
+    "quantitative-finance",
+    "defi",
+    "ai-agents",
+    "point-in-time",
+    "overfitting",
+    "cpcv",
+    "lightgbm",
+    "shap",
+    "mcp",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 requires-python = ">=3.11"
 dependencies = [
     "duckdb>=1.0.0",
@@ -31,12 +55,26 @@ deploy = [
     "modal>=0.73.0",
 ]
 
-[tool.setuptools]
-package-dir = { "" = "src" }
+[project.urls]
+Homepage = "https://bayrhea.github.io/pitgate/"
+Repository = "https://github.com/bayrhea/pitgate"
+Documentation = "https://bayrhea.github.io/pitgate/"
 
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["pitgate*"]
+[tool.setuptools]
+include-package-data = true
+package-dir = { "" = "src", "specs" = "specs" }
+packages = [
+    "pitgate",
+    "pitgate.core",
+    "pitgate.firewall",
+    "pitgate.funnel",
+    "pitgate.pit_store",
+    "pitgate.serving",
+    "specs",
+]
+
+[tool.setuptools.package-data]
+specs = ["audit_policy.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

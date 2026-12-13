@@ -13,8 +13,12 @@ Design invariants:
 
 from __future__ import annotations
 
+import math
 import os
 import sys
+import threading
+import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -22,9 +26,11 @@ from typing import Any
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
@@ -46,6 +52,7 @@ from specs.contracts import (
 )
 
 DEFAULT_ARTIFACT_DIR: Path = _REPO_ROOT / "artifacts" / "demo_approved"
+DEFAULT_RATE_LIMIT_PER_MINUTE: int = 60
 
 _READ_ONLY_ANNOTATIONS = ToolAnnotations(
     readOnlyHint=True,
@@ -53,6 +60,103 @@ _READ_ONLY_ANNOTATIONS = ToolAnnotations(
     idempotentHint=True,
     openWorldHint=False,
 )
+
+
+def _resolve_rate_limit(rate_limit_per_minute: int | None) -> int:
+    """Resolve effective per-minute IP rate limit (`0` disables limiting)."""
+    if rate_limit_per_minute is not None:
+        return max(0, int(rate_limit_per_minute))
+    raw = os.environ.get("PITGATE_RATE_LIMIT_PER_MIN")
+    if raw is None or not raw.strip():
+        return DEFAULT_RATE_LIMIT_PER_MINUTE
+    try:
+        return max(0, int(raw.strip()))
+    except ValueError:
+        return DEFAULT_RATE_LIMIT_PER_MINUTE
+
+
+def _build_transport_security() -> TransportSecuritySettings:
+    """Configure MCP transport security for live hosts (`*.modal.run` friendly)."""
+    raw_hosts = os.environ.get("PITGATE_MCP_ALLOWED_HOSTS", "").strip()
+    if not raw_hosts or raw_hosts == "*":
+        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    allowed_hosts = [h.strip() for h in raw_hosts.split(",") if h.strip()]
+    if not allowed_hosts:
+        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+    )
+
+
+class _SlidingWindowRateLimiter:
+    """Thread-safe in-memory per-IP 60-second sliding-window rate limiter."""
+
+    def __init__(self, max_requests: int, window_seconds: float = 60.0) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, client_ip: str) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            bucket = self._hits.get(client_ip)
+            if bucket is None:
+                bucket = deque()
+                self._hits[client_ip] = bucket
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self.max_requests:
+                retry_after = max(1, math.ceil(self.window_seconds - (now - bucket[0])))
+                return False, retry_after
+            bucket.append(now)
+            return True, 0
+
+
+class _RateLimitMiddleware:
+    """Pure ASGI IP sliding-window rate limiter exempting `/healthz` and `OPTIONS`."""
+
+    def __init__(self, app: ASGIApp, *, max_requests: int) -> None:
+        self.app = app
+        self.limiter = _SlidingWindowRateLimiter(max_requests=max_requests)
+
+    @staticmethod
+    def _extract_client_ip(scope: Scope) -> str:
+        for raw_name, raw_value in scope.get("headers", ()):
+            if raw_name.lower() == b"x-forwarded-for":
+                first_ip = raw_value.decode("latin-1").split(",")[0].strip()
+                if first_ip:
+                    return first_ip
+        client = scope.get("client")
+        if client and client[0]:
+            return str(client[0])
+        return "unknown"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope.get("method", "")).upper()
+        path = str(scope.get("path", ""))
+        if method == "OPTIONS" or path == "/healthz":
+            await self.app(scope, receive, send)
+            return
+
+        client_ip = self._extract_client_ip(scope)
+        allowed, retry_after = self.limiter.check(client_ip)
+        if not allowed:
+            response = JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Try again later."},
+                headers={"Retry-After": str(retry_after)},
+            )
+            await response(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
 
 
 class _ServingContext:
@@ -209,6 +313,7 @@ def create_app(
     data_path: Path | str | None = None,
     predictor: FunnelPredictor | None = None,
     cors_origins: list[str] | None = None,
+    rate_limit_per_minute: int | None = None,
 ) -> FastAPI:
     """Build the unified PitGate FastAPI + Stateless Streamable HTTP MCP application."""
     ctx = _ServingContext(
@@ -222,9 +327,7 @@ def create_app(
         streamable_http_path="/mcp",
         stateless_http=True,
         json_response=True,
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=False,
-        ),
+        transport_security=_build_transport_security(),
     )
 
     @asynccontextmanager
@@ -242,11 +345,19 @@ def create_app(
         lifespan=lifespan,
     )
 
+    effective_rate_limit = _resolve_rate_limit(rate_limit_per_minute)
+    if effective_rate_limit > 0:
+        fastapi_app.add_middleware(
+            _RateLimitMiddleware,
+            max_requests=effective_rate_limit,
+        )
+
     origins = cors_origins
     if origins is None:
         raw_origins = os.environ.get("PITGATE_CORS_ORIGINS", "*")
         origins = [o.strip() for o in raw_origins.split(",") if o.strip()] or ["*"]
 
+    # Added AFTER rate limiter so CORSMiddleware is outermost (covers OPTIONS and 429).
     fastapi_app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
@@ -324,7 +435,66 @@ except ImportError:  # pragma: no cover - deploy extra is optional in local/CI e
 if _modal is not None:  # pragma: no cover - requires Modal deployment environment
     modal_app = _modal.App("pitgate-serving")
 
-    @modal_app.function()
+    _MODAL_ARTIFACT_DIR = "/root/pitgate/artifacts/demo_approved"
+    _MODAL_DATA_PATH = "/root/pitgate/data/demo_planted_edge.parquet"
+
+    modal_image = (
+        _modal.Image.debian_slim(python_version="3.11")
+        .apt_install("libgomp1")
+        .pip_install(
+            "duckdb>=1.0.0",
+            "pyarrow>=15.0.0",
+            "pandas>=2.1.0",
+            "numpy>=1.26.0",
+            "pydantic>=2.6.0,<3.0.0",
+            "pyyaml>=6.0.0",
+            "httpx>=0.27.0",
+            "lightgbm>=4.7",
+            "scikit-learn>=1.5.0",
+            "scipy>=1.13.0",
+            "fastapi>=0.115.0",
+            "uvicorn>=0.32.0",
+            "mcp>=2.3,<2.4",
+        )
+        .add_local_dir(
+            str(_REPO_ROOT / "src"),
+            remote_path="/root/pitgate/src",
+            copy=True,
+        )
+        .add_local_dir(
+            str(_REPO_ROOT / "specs"),
+            remote_path="/root/pitgate/specs",
+            copy=True,
+        )
+        .add_local_dir(
+            str(_REPO_ROOT / "scripts"),
+            remote_path="/root/pitgate/scripts",
+            copy=True,
+        )
+        .env(
+            {
+                "PYTHONPATH": "/root/pitgate/src:/root/pitgate",
+                "PITGATE_ARTIFACT_DIR": _MODAL_ARTIFACT_DIR,
+                "PITGATE_DATA_PATH": _MODAL_DATA_PATH,
+                "PITGATE_CORS_ORIGINS": "*",
+                "PITGATE_RATE_LIMIT_PER_MIN": str(DEFAULT_RATE_LIMIT_PER_MINUTE),
+            }
+        )
+        .run_commands(
+            f"python /root/pitgate/scripts/build_demo_artifact.py "
+            f"--output-dir {_MODAL_ARTIFACT_DIR} "
+            f"--pit-data-path {_MODAL_DATA_PATH}"
+        )
+    )
+
+    @modal_app.function(
+        image=modal_image,
+        max_containers=2,
+        scaledown_window=60,
+    )
     @_modal.asgi_app()
     def modal_asgi_app() -> FastAPI:
-        return create_app()
+        return create_app(
+            artifact_dir=_MODAL_ARTIFACT_DIR,
+            data_path=_MODAL_DATA_PATH,
+        )

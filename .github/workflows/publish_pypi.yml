@@ -1,0 +1,73 @@
+name: Publish to PyPI (OIDC)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Distributions & Wheel Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build tooling
+        run: python -m pip install --upgrade pip build
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Smoke test installed wheel outside repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          WHEEL_PATH="$(ls dist/*.whl | head -n 1)"
+          TMP_VENV="$(mktemp -d)/venv"
+          python -m venv "$TMP_VENV"
+          "$TMP_VENV/bin/python" -m pip install --upgrade pip
+          "$TMP_VENV/bin/python" -m pip install "$WHEEL_PATH"
+          (
+            cd /tmp
+            "$TMP_VENV/bin/python" -c "
+          import pitgate
+          from pitgate.firewall.gate import DEFAULT_POLICY_PATH
+          from pitgate.serving.modal_app import create_app
+          assert DEFAULT_POLICY_PATH.exists(), f'Missing policy: {DEFAULT_POLICY_PATH}'
+          print('Wheel smoke test OK:', pitgate.__version__, DEFAULT_POLICY_PATH)
+          "
+          )
+
+      - name: Upload distribution artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+  publish:
+    name: Publish to PyPI via Trusted Publisher
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Download distribution artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Publish package to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

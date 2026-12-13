@@ -49,7 +49,23 @@ from pitgate.firewall.metrics import (
 )
 from specs.contracts import AuditCertificate, FirewallMetrics
 
-DEFAULT_POLICY_PATH: Path = Path(__file__).resolve().parents[3] / "specs" / "audit_policy.yaml"
+def _resolve_default_policy_path() -> Path:
+    """Resolve `specs/audit_policy.yaml` from repo root, falling back to packaged `specs`."""
+    repo_policy = Path(__file__).resolve().parents[3] / "specs" / "audit_policy.yaml"
+    if repo_policy.is_file():
+        return repo_policy
+    try:
+        import specs.contracts as _contracts
+
+        pkg_policy = Path(_contracts.__file__).resolve().parent / "audit_policy.yaml"
+        if pkg_policy.is_file():
+            return pkg_policy
+    except Exception:
+        pass
+    return repo_policy
+
+
+DEFAULT_POLICY_PATH: Path = _resolve_default_policy_path()
 _PLACEHOLDER_SHA256: str = "0" * 64
 
 

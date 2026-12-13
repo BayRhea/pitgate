@@ -32,6 +32,7 @@ def build_demo_artifact(
     model_id: str = "pitgate-planted-edge-demo-v0.1",
     n_bars_per_symbol: int = 2400,
     seed: int = 2026,
+    pit_data_path: Path | str | None = None,
 ) -> FirewallAuditResult:
     """Run the Overfitting Firewall on `planted-edge` and persist an APPROVED demo bundle."""
     out_path = Path(output_dir)
@@ -40,6 +41,14 @@ def build_demo_artifact(
         symbols=("BTC", "ETH", "SOL"),
         seed=seed,
     )
+
+    if pit_data_path is not None:
+        pit_path = Path(pit_data_path)
+        pit_path.parent.mkdir(parents=True, exist_ok=True)
+        pit_df = raw_df.copy()
+        if "source" not in pit_df.columns:
+            pit_df["source"] = "planted_edge"
+        pit_df.to_parquet(pit_path, index=False)
 
     result = run_firewall_audit(
         raw_df=raw_df,
@@ -93,6 +102,12 @@ def main() -> None:
         default=2026,
         help="Deterministic RNG seed for planted-edge generation.",
     )
+    parser.add_argument(
+        "--pit-data-path",
+        type=Path,
+        default=None,
+        help="Optional Parquet output path for deterministic PIT demo bars.",
+    )
     args = parser.parse_args()
 
     result = build_demo_artifact(
@@ -100,6 +115,7 @@ def main() -> None:
         model_id=args.model_id,
         n_bars_per_symbol=args.n_bars,
         seed=args.seed,
+        pit_data_path=args.pit_data_path,
     )
     summary = {
         "status": result.certificate.status,

@@ -38,8 +38,37 @@ export const APPROVED_CERTIFICATE: AuditCertificate = {
   reasons: ["ALL_GATES_PASSED"],
   issued_at_utc: "2026-12-13T04:27:13Z",
   certificate_sha256:
-    "d4e8b2a6c0f91357e2a4c8f0b6d91357a2c4e8f0b6d91357c2e4a8f0b6d91357",
+    "b8416eb586ee4d07b4b483cfee7370cb297a7278f90255318b4b6bb4bf2995d8",
 };
+
+/**
+ * Exact raw JSON verified by Python `pitgate.firewall.gate.verify_certificate_signature`
+ * (preserves float lexeme `"dsr": 1.0` for 100% Python <-> WebCrypto SHA-256 parity).
+ */
+export const APPROVED_CERTIFICATE_RAW_JSON = `{
+  "artifact_sha256": "7c3e9a1f5b2d8046e9c1a7f3d5b2084e6a9c1f3d7b5e2048a6c9f1d3e5b72049",
+  "certificate_sha256": "b8416eb586ee4d07b4b483cfee7370cb297a7278f90255318b4b6bb4bf2995d8",
+  "certificate_version": "0.1",
+  "feature_schema_sha256": "8f4c2d1a9b7e3056c4f8a12e6d9b0347e5a2c8f1b6d490e3a7c5f2d8b1e4096a",
+  "issued_at_utc": "2026-12-13T04:27:13Z",
+  "metrics": {
+    "avg_uniqueness": 0.612,
+    "bss": 0.239,
+    "dsr": 1.0,
+    "ece": 0.014,
+    "holdout_auc": 0.777,
+    "holdout_sharpe": 40.29,
+    "pbo": 0.067,
+    "purge_ratio": 0.084,
+    "spiegelhalter_z": 0.42
+  },
+  "model_id": "planted_edge_sandbox_lgbm_v0.1",
+  "policy_sha256": "3a91e7c4d2b8f50619a4c7e2f8d3b6014e7a9c2f5d8b1036e9a4c7f2d5b80134",
+  "reasons": [
+    "ALL_GATES_PASSED"
+  ],
+  "status": "APPROVED"
+}`;
 
 export const RED_TEAM_SCENARIOS: RedTeamScenario[] = [
   {
@@ -78,7 +107,7 @@ export const RED_TEAM_SCENARIOS: RedTeamScenario[] = [
       ],
       issued_at_utc: "2026-12-13T04:27:10Z",
       certificate_sha256:
-        "9a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f81",
+        "d59b24ce977c9ee5a89ecaf39ffbd3dde68793d55c6e33e1c2a5086da06d724b",
     },
   },
   {
@@ -111,7 +140,7 @@ export const RED_TEAM_SCENARIOS: RedTeamScenario[] = [
       ],
       issued_at_utc: "2026-12-13T04:27:11Z",
       certificate_sha256:
-        "8b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f8092",
+        "c5f3b6463af12e558e705f35b0c264f7c324d640f6a2581fdd883e3ad3907aa6",
     },
   },
   {
@@ -144,7 +173,7 @@ export const RED_TEAM_SCENARIOS: RedTeamScenario[] = [
       ],
       issued_at_utc: "2026-12-13T04:27:12Z",
       certificate_sha256:
-        "7c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f8091a3",
+        "07c6b0ec574b12649819393d77b3958a139048a12cf770cda111f5c7ae04ac3c",
     },
   },
 ];
