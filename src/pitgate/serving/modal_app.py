@@ -13,6 +13,7 @@ Design invariants:
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
@@ -80,6 +81,38 @@ from specs.contracts import (
 
 DEFAULT_ARTIFACT_DIR: Path = _REPO_ROOT / "artifacts" / "demo_approved"
 DEFAULT_RATE_LIMIT_PER_MINUTE: int = 60
+
+_OAW_MANIFEST_PATHS: dict[str, str] = {
+    "/.well-known/agent-manifest.json": ".well-known/agent-manifest.json",
+    "/.well-known/agent-card.json": ".well-known/agent-card.json",
+    "/.well-known/mcp.json": ".well-known/mcp.json",
+    "/agent-manifest.json": "agent-manifest.json",
+    "/agent-mcp.json": "agent-mcp.json",
+    "/pitgate.network.json": "pitgate.network.json",
+}
+
+
+def _load_oaw_manifest(relative_path: str) -> dict[str, Any]:
+    """Load an embedded Open Agentic Web JSON discovery manifest from `_REPO_ROOT`."""
+    manifest_path = _REPO_ROOT / relative_path
+    if not _safe_exists(manifest_path):
+        raise HTTPException(
+            status_code=404,
+            detail=f"OAW discovery manifest not found: {relative_path}",
+        )
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to load OAW discovery manifest '{relative_path}': {exc}",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=500,
+            detail=f"OAW discovery manifest '{relative_path}' must be a JSON object.",
+        )
+    return payload
 
 _READ_ONLY_ANNOTATIONS = ToolAnnotations(
     readOnlyHint=True,
@@ -459,6 +492,30 @@ def create_app(
             content=_serialize_certificate_payload(cert, exclude_signature=False)
         )
 
+    @fastapi_app.get("/.well-known/agent-manifest.json")
+    def get_well_known_agent_manifest() -> JSONResponse:
+        return JSONResponse(content=_load_oaw_manifest(_OAW_MANIFEST_PATHS["/.well-known/agent-manifest.json"]))
+
+    @fastapi_app.get("/.well-known/agent-card.json")
+    def get_well_known_agent_card() -> JSONResponse:
+        return JSONResponse(content=_load_oaw_manifest(_OAW_MANIFEST_PATHS["/.well-known/agent-card.json"]))
+
+    @fastapi_app.get("/.well-known/mcp.json")
+    def get_well_known_mcp() -> JSONResponse:
+        return JSONResponse(content=_load_oaw_manifest(_OAW_MANIFEST_PATHS["/.well-known/mcp.json"]))
+
+    @fastapi_app.get("/agent-manifest.json")
+    def get_agent_manifest() -> JSONResponse:
+        return JSONResponse(content=_load_oaw_manifest(_OAW_MANIFEST_PATHS["/agent-manifest.json"]))
+
+    @fastapi_app.get("/agent-mcp.json")
+    def get_agent_mcp() -> JSONResponse:
+        return JSONResponse(content=_load_oaw_manifest(_OAW_MANIFEST_PATHS["/agent-mcp.json"]))
+
+    @fastapi_app.get("/pitgate.network.json")
+    def get_network_manifest() -> JSONResponse:
+        return JSONResponse(content=_load_oaw_manifest(_OAW_MANIFEST_PATHS["/pitgate.network.json"]))
+
     # CRITICAL MOUNT RULE: mount MCP at root AFTER all custom REST routes
     # so Streamable HTTP serves at /mcp without /mcp/mcp double-prefixing.
     fastapi_app.mount("/", mcp_app)
@@ -512,6 +569,26 @@ if _modal is not None:  # pragma: no cover - requires Modal deployment environme
         .add_local_dir(
             str(_REPO_ROOT / "scripts"),
             remote_path="/root/pitgate/scripts",
+            copy=True,
+        )
+        .add_local_dir(
+            str(_REPO_ROOT / ".well-known"),
+            remote_path="/root/pitgate/.well-known",
+            copy=True,
+        )
+        .add_local_file(
+            str(_REPO_ROOT / "pitgate.network.json"),
+            remote_path="/root/pitgate/pitgate.network.json",
+            copy=True,
+        )
+        .add_local_file(
+            str(_REPO_ROOT / "agent-manifest.json"),
+            remote_path="/root/pitgate/agent-manifest.json",
+            copy=True,
+        )
+        .add_local_file(
+            str(_REPO_ROOT / "agent-mcp.json"),
+            remote_path="/root/pitgate/agent-mcp.json",
             copy=True,
         )
         .env(

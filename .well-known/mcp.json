@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0.0",
+  "server_id": "io.github.BayRhea/pitgate",
+  "name": "pitgate",
+  "title": "PitGate — Deterministic Overfitting Firewall & Pre-LLM Funnel",
+  "version": "0.2.0",
+  "description": "Stateless Streamable HTTP MCP server exposing 4 read-only Point-in-Time quant firewall and pre-LLM funnel tools with $0.00 runtime LLM cost.",
+  "website_url": "https://bayrhea.github.io/pitgate/",
+  "repository_url": "https://github.com/BayRhea/pitgate",
+  "transport": {
+    "type": "streamable-http",
+    "stateless": true,
+    "json_response": true,
+    "url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp"
+  },
+  "authentication": {
+    "type": "none",
+    "server_llm_cost_usd": 0.0
+  },
+  "tools": [
+    {
+      "name": "pitgate_get_certificate",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "description": "Return the SHA-256 signed AuditCertificate for the active APPROVED model."
+    },
+    {
+      "name": "pitgate_scan",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "description": "Run a strictly Point-in-Time Pre-LLM Funnel scan for one or more symbols at an explicit UTC ISO-8601 as_of_time."
+    },
+    {
+      "name": "pitgate_what_if",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "description": "Evaluate [p05, p95]-bounded feature overrides and closest single-feature decision flip thresholds at an explicit UTC ISO-8601 as_of_time."
+    },
+    {
+      "name": "pitgate_get_schema",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "description": "Return the canonical 24-feature schema hash, 4 economic clusters, and active dev [p05, p95] bounds when an APPROVED artifact is loaded."
+    }
+  ]
+}

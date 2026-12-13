@@ -197,6 +197,17 @@ The FastAPI server (`pitgate.serving.modal_app:app`) mounts Stateless Streamable
 
 ---
 
+## Open Agentic Web (OAW) & Discovery
+
+PitGate publishes Open Agentic Web / Doorframe discovery manifests parity-checked across the repository root, `.well-known/`, GitHub Pages (`frontend/public/.well-known/` + `.nojekyll`), and the Modal FastAPI server (see [OAW_COMPLIANCE.md](OAW_COMPLIANCE.md)):
+
+- **Discovery Manifests:** [`pitgate.network.json`](pitgate.network.json), [`/.well-known/agent-manifest.json`](.well-known/agent-manifest.json), [`/.well-known/agent-card.json`](.well-known/agent-card.json), [`/.well-known/mcp.json`](.well-known/mcp.json), and [`server.json`](server.json).
+- **Deterministic Runtime & Bridge:** `runtime/agent_runtime.py` (`PitGateAgentRuntime`) and `bridge/oaw_bridge.py` (`PitGateOAWBridge`) enforce fail-closed SHA-256 certificate checks, Point-in-Time `as_of_time` isolation, and `$0.00` host LLM cost.
+- **Optional Browser BYO-LLM Panel:** The dashboard includes an opt-in, zero-SDK client-side BYO-LLM panel (`frontend/src/components/ByoLlmPanel.tsx`) with keyless deterministic JSON/prompt export, browser-memory-only key handling (zero `localStorage`, never sent to PitGate servers), and a fail-closed lock when `certificate.status !== "APPROVED"`.
+- **Single-Command Verification:** Run `python scripts/verify_oaw_manifest.py` to verify all OAW manifests, `.well-known/` parity, `$0.00` cost guarantees, and `runtime/` + `bridge/` AST cleanliness.
+
+---
+
 ## Zero-Trust Security & Governance
 
 - **Fail-Closed Artifact Loading:** `FunnelPredictor.from_artifact_dir` verifies `status == "APPROVED"` and recomputes SHA-256 digests (`artifact_sha256`, `certificate_sha256`, `feature_schema_sha256`) before serving. Missing, `REJECTED`, or tampered bundles raise `RuntimeError` / HTTP `503`.

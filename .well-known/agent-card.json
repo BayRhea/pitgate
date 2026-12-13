@@ -1,0 +1,66 @@
+{
+  "schema_version": "1.0.0",
+  "name": "PitGate",
+  "id": "io.github.BayRhea/pitgate",
+  "version": "0.2.0",
+  "description": "Deterministic Overfitting Firewall & Explainable Pre-LLM Middleware for Autonomous Quant & DeFi Agents. Zero server-side LLM cost ($0.00).",
+  "url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run",
+  "documentationUrl": "https://bayrhea.github.io/pitgate/",
+  "provider": {
+    "organization": "BayRhea",
+    "url": "https://github.com/BayRhea/pitgate"
+  },
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "stateTransitionHistory": false,
+    "deterministic": true,
+    "failClosed": true,
+    "zeroServerLlm": true
+  },
+  "authentication": {
+    "schemes": ["none"]
+  },
+  "defaultInputModes": ["application/json"],
+  "defaultOutputModes": ["application/json"],
+  "endpoints": {
+    "mcp": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp",
+    "rest": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run",
+    "auditPredictions": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/v1/audit-predictions",
+    "agentManifest": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/.well-known/agent-manifest.json",
+    "mcpManifest": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/.well-known/mcp.json",
+    "networkManifest": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/pitgate.network.json"
+  },
+  "skills": [
+    {
+      "id": "pitgate_get_certificate",
+      "name": "Audit Certificate Verification",
+      "description": "Retrieve the SHA-256 signed AuditCertificate proving CPCV, PBO, DSR, and calibration firewall approval.",
+      "tags": ["quant", "audit", "firewall", "sha256", "deterministic"]
+    },
+    {
+      "id": "pitgate_scan",
+      "name": "Point-in-Time Pre-LLM Funnel Scan",
+      "description": "Score symbols at an explicit UTC as_of_time with calibrated probabilities and C++ Clustered SHAP attributions.",
+      "tags": ["point-in-time", "shap", "pre-llm", "funnel", "quant"]
+    },
+    {
+      "id": "pitgate_what_if",
+      "name": "Bounded Counterfactual What-If Analysis",
+      "description": "Test [p05, p95]-bounded feature overrides and compute single-feature decision flip thresholds.",
+      "tags": ["counterfactual", "what-if", "explainability"]
+    },
+    {
+      "id": "pitgate_get_schema",
+      "name": "Canonical Feature Schema Inspection",
+      "description": "Inspect the 24-feature schema SHA-256 hash, 4 economic clusters, and empirical quantile bounds.",
+      "tags": ["schema", "features", "clusters"]
+    },
+    {
+      "id": "pitgate_audit_predictions",
+      "name": "Strategy-Agnostic Prediction Audit",
+      "description": "Audit any external trading strategy's out-of-sample predictions via POST /v1/audit-predictions for PBO, DSR, and calibration.",
+      "tags": ["strategy-agnostic", "overfitting", "pbo", "dsr", "audit"]
+    }
+  ]
+}

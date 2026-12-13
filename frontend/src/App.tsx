@@ -15,6 +15,7 @@ import {
   postScan,
   postWhatIf,
 } from "./api/client";
+import { ByoLlmPanel } from "./components/ByoLlmPanel";
 import { CertificatePanel } from "./components/CertificatePanel";
 import { CertificateVerifier } from "./components/CertificateVerifier";
 import { ClusterShapChart } from "./components/ClusterShapChart";
@@ -474,6 +475,15 @@ export default function App() {
             onRunLiveWhatIf={() => void handleRunLiveWhatIf()}
           />
         </div>
+
+        {/* Panel 5: Optional Client-Side BYO-LLM Explainer (Zero-LLM Server, Opt-In) */}
+        <ByoLlmPanel
+          certificate={activeCertificate}
+          selectedScanItem={selectedScanItem}
+          whatIfResult={activeWhatIf}
+          asOfTime={asOfTime}
+          threshold={threshold}
+        />
           </>
         )}
       </main>

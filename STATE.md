@@ -1,6 +1,6 @@
 # STATE.md — PitGate Build State
 
-- **Active Branch:** `feat/task-7-audit-predictions-and-ab`
+- **Active Branch:** `feat/task-8-open-agentic-web`
 - **Task 1 (Foundation & PIT Store):** DONE (merged to `main`)
 - **Task 2A (Core Features, Regime, Labeling & Sandbox Generators):** DONE (merged to `main`)
 - **Task 2B (Overfitting Firewall: CPCV, Calibrator, Metrics, Gate + Tests):** DONE (merged to `main`)
@@ -12,7 +12,8 @@
 - **Task 5B (GitHub Pages + PyPI OIDC + Wheel Fix + PR #5):** DONE (merged to `main` via PR #5)
 - **Hotfix (Modal Runtime Root + Live API URL + Light-Theme Contrast):** DONE (4/4 live Modal smoke tests passed)
 - **Task 6A & 6B (Real-Market 4H Hyperliquid Audit, Rate-Limit Backoff, `REAL_MARKET_AUDIT.md` & PR #7):** DONE (merged to `main` via PR #7)
-- **Task 7A & 7B (Strategy-Agnostic `audit-predictions`, TradingAgents A/B, Official MCP `server.json`, `v0.2.0` & PR #8):** DONE (PR #8 opened from `feat/task-7-audit-predictions-and-ab`; 52/52 pytest passed in 37.4s, 0 LLM/pickle violations)
+- **Task 7A & 7B (Strategy-Agnostic `audit-predictions`, TradingAgents A/B, Official MCP `server.json`, `v0.2.0` & PR #8):** DONE (merged to `main` via PR #8; PyPI `pitgate 0.2.0` live; live Modal API/MCP 5/5 smoke tests passed)
+- **Task 8A & 8B (Open Agentic Web / Doorframe Manifests, `.well-known/`, `runtime/`, `bridge/`, Optional Client-Side BYO-LLM Panel, `verify_oaw_manifest.py`, `OAW_COMPLIANCE.md` & PR #9):** DONE (PR #9 opened from `feat/task-8-open-agentic-web`; 57/57 pytest passed in 37.7s, `verify_oaw_manifest.py` passed, 0 LLM/pickle AST guard violations)
   - **Live Modal API / MCP:** `https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run` (`max_containers=2`, `scaledown_window=60`)
   - **GitHub Pages Dashboard:** `https://bayrhea.github.io/pitgate/`
   - **PyPI Package:** `https://pypi.org/project/pitgate/`
