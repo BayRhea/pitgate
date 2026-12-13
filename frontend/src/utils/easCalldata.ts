@@ -86,7 +86,12 @@ export interface ConfirmedEasAttestationRecord {
   readonly chainId: number;
   readonly easContract: string;
   readonly schemaRegistryContract: string;
+  readonly schemaIndex: number;
   readonly schemaUid: string;
+  readonly schemaCreatorNote: string;
+  readonly resolver: string;
+  readonly revocable: boolean;
+  readonly trustBoundaryNote: string;
   readonly attestationUid: string;
   readonly txHash: string;
   readonly certificateSha256: string;
@@ -120,7 +125,14 @@ export const CONFIRMED_REAL_MARKET_4H_ATTESTATION: ConfirmedEasAttestationRecord
     chainId: BASE_SEPOLIA_CHAIN_ID,
     easContract: BASE_SEPOLIA_EAS_CONTRACT,
     schemaRegistryContract: BASE_SEPOLIA_SCHEMA_REGISTRY,
+    schemaIndex: 2891,
     schemaUid: PITGATE_EAS_SCHEMA_UID,
+    schemaCreatorNote:
+      "Schema #2891 creator 0xB42F... is the MetaMask: Gas Station 3 relayer (not a privileged PitGate authority).",
+    resolver: ZERO_ADDRESS,
+    revocable: true,
+    trustBoundaryNote:
+      "resolver=0x0000...0000 (no on-chain verifier contract) and revocable=true (attester-revocable). Independent off-chain canonical SHA-256 verification remains authoritative.",
     attestationUid:
       "0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa",
     txHash:
@@ -194,15 +206,21 @@ function normalizeBytes32Hex(value: string, fieldName: string): string {
   throw new Error(`${fieldName} must be a 32-byte hex string`);
 }
 
+const UTF8_ENCODER = new TextEncoder();
+
 function encodeDynamicBytes(raw: Uint8Array): string {
   const lenWord = encodeUintWord(raw.length);
+  if (raw.length === 0) {
+    return lenWord;
+  }
   const rem = raw.length % 32;
   const padBytes = rem === 0 ? 0 : 32 - rem;
   return lenWord + bytesToHex(raw) + "00".repeat(padBytes);
 }
 
 function encodeDynamicString(value: string): string {
-  const utf8 = new TextEncoder().encode(value);
+  // Always encode UTF-8 byte length (never UTF-16 code units); handles "" cleanly.
+  const utf8 = UTF8_ENCODER.encode(value);
   return encodeDynamicBytes(utf8);
 }
 
@@ -335,6 +353,23 @@ export function parseGetSchemaResultUid(ethCallResult: string): string | null {
     return null;
   }
   return "0x" + uidHex;
+}
+
+/**
+ * Strictly verify that `SchemaRegistry.getSchema(bytes32)` returned Word 1 equal
+ * to `expectedSchemaUid` (not merely non-zero, and never `ZERO_BYTES32`).
+ */
+export function isSchemaRegisteredOnChain(
+  ethCallResult: string,
+  expectedSchemaUid: string = PITGATE_EAS_SCHEMA_UID
+): boolean {
+  const expectedNorm =
+    "0x" + normalizeBytes32Hex(expectedSchemaUid, "expectedSchemaUid");
+  if (expectedNorm === ZERO_BYTES32) {
+    return false;
+  }
+  const word1 = parseGetSchemaResultUid(ethCallResult);
+  return word1 !== null && word1 === expectedNorm;
 }
 
 /**

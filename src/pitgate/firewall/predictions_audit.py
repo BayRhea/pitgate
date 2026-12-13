@@ -59,7 +59,14 @@ from pitgate.firewall.metrics import (
 from specs.contracts import AuditCertificate, FirewallMetrics, PredictionRecord
 
 MIN_PREDICTION_SAMPLES: int = 50
+MAX_PREDICTION_COLUMNS: int = 32
+MAX_PREDICTION_TRIALS: int = 100_000
 _CSCV_THRESHOLD_OFFSETS: tuple[float, ...] = (-0.15, -0.10, -0.05, 0.0, 0.05, 0.10, 0.15)
+
+SELF_REPORTED_N_TRIALS_DISCLAIMER: str = (
+    "n_trials is self-reported by the caller and cannot be cryptographically verified "
+    "from a single submitted prediction trace; under-reporting n_trials inflates DSR."
+)
 
 PREDICTIONS_AUDIT_SCHEMA_SHA256: str = _sha256_text(
     _canonical_json(
@@ -433,6 +440,150 @@ def _fail_closed_certificate(
     )
 
 
+def compute_cross_sectional_k_eff(
+    symbols: np.ndarray,
+    decision_us: np.ndarray,
+    net_returns: np.ndarray,
+) -> dict[str, Any]:
+    """Estimate cross-sectional mean pairwise correlation (`rho_mean`) and `K_eff`.
+
+    For `K >= 2` assets with overlapping timestamps, computes the mean off-diagonal
+    Pearson correlation `rho_mean` of per-bar returns and the effective independent
+    asset count `K_eff = K / (1 + (K - 1) * max(rho_mean, 0))`.
+    """
+    unique_syms = sorted({str(s) for s in symbols.tolist() if str(s)})
+    k_total = len(unique_syms)
+    if k_total < 2 or len(decision_us) < 2:
+        return {
+            "n_symbols": k_total,
+            "rho_mean": None,
+            "k_effective": float(k_total),
+            "cross_sectional_correlation_warning": None,
+        }
+
+    df_panel = pd.DataFrame(
+        {
+            "t": decision_us,
+            "symbol": symbols.astype(str),
+            "ret": net_returns.astype(np.float64),
+        }
+    )
+    piv = df_panel.pivot_table(index="t", columns="symbol", values="ret", aggfunc="mean")
+    # Keep symbols with >= 3 finite observations and non-zero variance
+    valid_cols = [
+        c
+        for c in piv.columns
+        if int(piv[c].notna().sum()) >= 3 and float(piv[c].std(ddof=1)) > EPS
+    ]
+    k_valid = len(valid_cols)
+    if k_valid < 2:
+        return {
+            "n_symbols": k_total,
+            "rho_mean": None,
+            "k_effective": float(k_total),
+            "cross_sectional_correlation_warning": None,
+        }
+
+    corr_mat = piv[valid_cols].corr(min_periods=3).to_numpy(dtype=np.float64)
+    tri_idx = np.triu_indices(k_valid, k=1)
+    off_diag = corr_mat[tri_idx]
+    finite_off = off_diag[np.isfinite(off_diag)]
+    if len(finite_off) == 0:
+        return {
+            "n_symbols": k_total,
+            "rho_mean": None,
+            "k_effective": float(k_total),
+            "cross_sectional_correlation_warning": None,
+        }
+
+    rho_mean = float(np.clip(np.mean(finite_off), -1.0, 1.0))
+    k_eff = float(k_valid) / (1.0 + float(k_valid - 1) * max(rho_mean, 0.0))
+    warning: str | None = None
+    if rho_mean > 0.25:
+        warning = (
+            f"Multi-asset cross-sectional correlation detected across {k_valid} symbols "
+            f"(rho_mean={rho_mean:.4f}, K_eff={k_eff:.2f}/{k_valid}); effective independent "
+            f"sample size is lower than raw pooled bar count."
+        )
+
+    return {
+        "n_symbols": k_total,
+        "rho_mean": round(rho_mean, 6),
+        "k_effective": round(k_eff, 6),
+        "cross_sectional_correlation_warning": warning,
+    }
+
+
+def compute_predictions_audit_advisories(
+    data: pd.DataFrame | Sequence[Mapping[str, Any] | PredictionRecord],
+    *,
+    n_trials: int = 1,
+    cost_bps: float = 15.0,
+) -> dict[str, Any]:
+    """Compute non-mutating statistical advisories (self-reported `n_trials` + `K_eff`)."""
+    advisories: dict[str, Any] = {
+        "self_reported_n_trials_disclaimer": SELF_REPORTED_N_TRIALS_DISCLAIMER,
+        "n_trials_reported": int(n_trials),
+        "n_symbols": 0,
+        "rho_mean": None,
+        "k_effective": 0.0,
+        "cross_sectional_correlation_warning": None,
+    }
+    try:
+        df = _records_to_dataframe(data)
+    except Exception:
+        return advisories
+    if df.empty or "symbol" not in df.columns:
+        return advisories
+
+    cols = set(df.columns)
+    if "decision_time" in cols and "as_of_time" in cols:
+        dec_series = df["decision_time"].where(df["decision_time"].notna(), df["as_of_time"])
+    elif "decision_time" in cols:
+        dec_series = df["decision_time"]
+    elif "as_of_time" in cols:
+        dec_series = df["as_of_time"]
+    else:
+        return advisories
+
+    decision_us, dec_reasons = _parse_tz_aware_timestamps(dec_series, "decision_time")
+    if dec_reasons:
+        return advisories
+
+    raw_symbols = df["symbol"]
+    if raw_symbols.isna().any():
+        return advisories
+    symbols = np.array([str(s).strip().upper() for s in raw_symbols.tolist()], dtype=object)
+
+    net_series = (
+        pd.to_numeric(df["net_return"], errors="coerce")
+        if "net_return" in cols
+        else pd.Series(np.nan, index=df.index, dtype=np.float64)
+    )
+    gross_col = (
+        "gross_return"
+        if "gross_return" in cols
+        else ("market_return" if "market_return" in cols else None)
+    )
+    gross_series = (
+        pd.to_numeric(df[gross_col], errors="coerce")
+        if gross_col is not None
+        else pd.Series(np.nan, index=df.index, dtype=np.float64)
+    )
+    if "cost_bps" in cols:
+        row_cost_bps = pd.to_numeric(df["cost_bps"], errors="coerce").fillna(float(cost_bps))
+    else:
+        row_cost_bps = pd.Series(float(cost_bps), index=df.index, dtype=np.float64)
+    net_returns = net_series.where(
+        net_series.notna(), gross_series - (row_cost_bps / 10_000.0)
+    ).to_numpy(dtype=np.float64)
+    if not np.all(np.isfinite(net_returns)):
+        return advisories
+
+    advisories.update(compute_cross_sectional_k_eff(symbols, decision_us, net_returns))
+    return advisories
+
+
 def audit_predictions(
     data: pd.DataFrame | Sequence[Mapping[str, Any] | PredictionRecord],
     *,
@@ -444,8 +595,10 @@ def audit_predictions(
     output_path: Path | str | None = None,
 ) -> AuditCertificate:
     """Deterministically audit external timestamped predictions and sign an AuditCertificate."""
-    if n_trials < 1:
-        raise PredictionSchemaError("n_trials must be >= 1")
+    if n_trials < 1 or n_trials > MAX_PREDICTION_TRIALS:
+        raise PredictionSchemaError(
+            f"n_trials must be in [1, {MAX_PREDICTION_TRIALS}]"
+        )
     if not math.isfinite(cost_bps) or cost_bps < 0.0:
         raise PredictionSchemaError("cost_bps must be finite and >= 0.0")
     if not math.isfinite(decision_threshold) or not (0.0 <= decision_threshold <= 1.0):
@@ -454,6 +607,10 @@ def audit_predictions(
     df = _records_to_dataframe(data)
     if df.empty:
         raise PredictionSchemaError("Predictions input is empty.")
+    if len(df.columns) > MAX_PREDICTION_COLUMNS:
+        raise PredictionSchemaError(
+            f"Too many columns ({len(df.columns)} > {MAX_PREDICTION_COLUMNS})."
+        )
 
     cols = set(df.columns)
     missing_concepts: list[str] = []

@@ -1,3 +1,4 @@
+<!-- mcp-name: io.github.BayRhea/pitgate -->
 # PitGate
 
 **PitGate** is a **Deterministic Overfitting Firewall & Explainable Pre-LLM Middleware for Autonomous Quant & DeFi Agents**.
@@ -214,6 +215,7 @@ PitGate supports deterministic **Ethereum Attestation Service (EAS)** anchoring 
 
 - **Contracts:** SchemaRegistry `0x4200000000000000000000000000000000000020`, EAS `0x4200000000000000000000000000000000000021`.
 - **Canonical Schema & Deterministic `schemaUID`:** `bytes32 certificateSha256, string modelId, string auditStatus, string datasetSha256, uint64 auditedAtUnix, string policyVersion` -> [`0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1`](https://base-sepolia.easscan.org/schema/view/0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1) (`keccak256(abi.encodePacked(schema, 0x00..00, true))`).
+- **EAS Trust Boundary (Schema #2891):** The on-chain Schema #2891 creator address (`0xB42F...`) is the `MetaMask: Gas Station 3` relayer (not a privileged PitGate authority). The schema is permissionless with `resolver = 0x0000000000000000000000000000000000000000` (no on-chain verifier contract) and `revocable = true` (attester-revocable); independent off-chain canonical SHA-256 verification remains authoritative.
 - **Confirmed On-Chain 4h Real-Market Attestation (`exp4_honest_causal`, `REJECTED`):**
   - **Attestation UID:** [`0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa`](https://base-sepolia.easscan.org/attestation/view/0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa) (EASScan)
   - **Transaction Hash:** [`0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97`](https://sepolia.basescan.org/tx/0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97) (BaseScan)
@@ -228,4 +230,4 @@ PitGate supports deterministic **Ethereum Attestation Service (EAS)** anchoring 
 - **Fail-Closed Artifact Loading:** `FunnelPredictor.from_artifact_dir` verifies `status == "APPROVED"` and recomputes SHA-256 digests (`artifact_sha256`, `certificate_sha256`, `feature_schema_sha256`) before serving. Missing, `REJECTED`, or tampered bundles raise `RuntimeError` / HTTP `503`.
 - **Zero-Pickle Persistence:** No `pickle`, `joblib`, or `.pkl` files exist anywhere in PitGate. Models persist as LightGBM `.txt` boosters alongside pure JSON calibrators and certificates.
 - **Zero-LLM AST Guard (`zero-llm-ast-guard`):** CI parses every `.py` file in `src/` via Python `ast` and scans `.ts`/`.tsx`/`.js`/`.jsx` files in `frontend/` to enforce **0 forbidden LLM SDK imports** at runtime.
-- **Locked Policy & Test Tamper Guard (`test-tamper-guard`):** `specs/audit_policy.yaml` and existing `tests/` files are protected in CI against modification or deletion unless explicitly approved via the `pm-approved-spec-change` PR label.
+- **Locked Policy & Test Tamper Guard (`test-tamper-guard`):** `specs/audit_policy.yaml` and existing `tests/` files are protected in our multi-model adversarial CI against modification or deletion unless explicitly approved via the `pm-approved-spec-change` PR label.
