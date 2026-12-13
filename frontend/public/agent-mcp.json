@@ -1,0 +1,32 @@
+{
+  "protocol": "nsdeploy-agent-mcp/v1",
+  "network": "pitgate",
+  "front_man": "pitgate_front_man",
+  "available": true,
+  "transport": "streamable-http",
+  "stateless": true,
+  "url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp",
+  "server_llm_cost_usd": 0,
+  "tools": [
+    {
+      "name": "pitgate_get_certificate",
+      "readOnlyHint": true,
+      "description": "Return the SHA-256 signed AuditCertificate for the active APPROVED model."
+    },
+    {
+      "name": "pitgate_scan",
+      "readOnlyHint": true,
+      "description": "Run a strictly Point-in-Time Pre-LLM Funnel scan for one or more symbols at an explicit UTC ISO-8601 as_of_time."
+    },
+    {
+      "name": "pitgate_what_if",
+      "readOnlyHint": true,
+      "description": "Evaluate [p05, p95]-bounded feature overrides and closest single-feature decision flip thresholds at an explicit UTC ISO-8601 as_of_time."
+    },
+    {
+      "name": "pitgate_get_schema",
+      "readOnlyHint": true,
+      "description": "Return the canonical 24-feature schema hash, 4 economic clusters, and active dev [p05, p95] bounds."
+    }
+  ]
+}

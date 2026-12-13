@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "pitgate",
+      "front_man": "pitgate_front_man",
+      "aliases": [
+        "pitgate",
+        "pitgate_front_man"
+      ],
+      "url": "pitgate"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

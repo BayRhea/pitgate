@@ -1,0 +1,89 @@
+name: Open Agentic Web MVP 0.3 Verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  oaw-mvp03-verify:
+    name: OAW build_network --check & Doorframe CLI (Node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Clone official OAW & Doorframe verifiers into /tmp
+        run: |
+          mkdir -p /tmp/oaw-ci-ref
+          git clone --depth 1 https://github.com/cognizant-ai-labs/agentic-web.git /tmp/oaw-ci-ref/agentic-web
+          git clone --depth 1 https://github.com/didrod205/doorframe.git /tmp/oaw-ci-ref/doorframe
+
+      - name: Verify pitgate.hocon and bundle via official build_network.mjs --check
+        run: |
+          node /tmp/oaw-ci-ref/agentic-web/skills/agentify-website/scripts/build_network.mjs \
+            frontend/public/pitgate.hocon \
+            --manifest frontend/public/agent-manifest.json \
+            --runtime frontend/public/runtime \
+            --check
+
+      - name: Serve frontend/public with CORS and run Doorframe CLI
+        run: |
+          node /tmp/oaw-ci-ref/agentic-web/skills/agentify-website/scripts/serve_site.mjs \
+            frontend/public --port 4173 --open-as 127.0.0.1 > /tmp/oaw-server.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill ${SERVER_PID} 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:4173/agent-manifest.json > /dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          # Verify official public OAW discovery files are served HTTP 200 with CORS
+          for path in /agent-manifest.json /pitgate.network.json /links.json /agent-mcp.json /.well-known/nsdeploy.json /.well-known/nsdeploy-agent.json; do
+            curl -fsSI "http://127.0.0.1:4173${path}" | grep -i "access-control-allow-origin" > /dev/null
+          done
+
+          # Verify site-actions and action-bridge assets are served HTTP 200 (same-origin/iframe assets)
+          for path in /site-actions.js /bridge/action-bridge.html /bridge/agent-manifest.json /bridge/bridge-actions.js; do
+            curl -fsSI "http://127.0.0.1:4173${path}" > /dev/null
+          done
+
+          # Run Doorframe CLI in JSON mode and summarize every check
+          set +e
+          node /tmp/oaw-ci-ref/doorframe/cli/doorframe.mjs http://127.0.0.1:4173/ --json > /tmp/doorframe-report.json
+          DF_EXIT=$?
+          set -e
+
+          node - <<'NODE'
+          import { readFileSync } from "node:fs";
+          const report = JSON.parse(readFileSync("/tmp/doorframe-report.json", "utf8"));
+          console.log(`Doorframe target: ${report.target}`);
+          console.log(`Verdict: ${report.verdict} (pass=${report.count.pass}, warn=${report.count.warn}, fail=${report.count.fail}, unknown=${report.count.unknown})`);
+          const realFailures = [];
+          for (const c of report.checks) {
+            console.log(`[${c.status.toUpperCase()}] [${c.section}] ${c.id}: ${c.title} — ${c.detail}`);
+            if (c.status === "fail" && c.id !== "hosting.https") {
+              realFailures.push(c);
+            }
+          }
+          if (realFailures.length > 0) {
+            console.error(`FAIL-CLOSED: ${realFailures.length} Doorframe conformance failure(s) detected.`);
+            process.exit(1);
+          }
+          NODE
+
+          if [ "${DF_EXIT}" -ne 0 ]; then
+            echo "Note: doorframe CLI exited ${DF_EXIT}; verified 0 non-HTTPS failures above."
+          fi

@@ -1,0 +1,109 @@
+{
+  "brand": "PitGate — Deterministic Overfitting Firewall",
+  "networks": [
+    {
+      "name": "pitgate",
+      "front_man": "pitgate_front_man",
+      "hocon": "./pitgate.network.json",
+      "description": "Inspect PitGate SHA-256 AuditCertificates, verify canonical digests via WebCrypto, run Point-in-Time Pre-LLM Funnel scans, and evaluate [p05, p95]-bounded What-If counterfactuals.",
+      "tags": [
+        "agentified-website",
+        "quant-firewall",
+        "deterministic",
+        "explainable-ai"
+      ],
+      "sample_queries": [
+        "Inspect the active AuditCertificate and explain whether it is APPROVED or REJECTED.",
+        "Verify the canonical SHA-256 digest of the active certificate using WebCrypto.",
+        "Run a Point-in-Time Pre-LLM Funnel scan and summarize the top 4-cluster SHAP drivers.",
+        "Simulate a bounded [p05, p95] What-If override and check whether the funnel decision flips.",
+        "Place a live leveraged trade on Hyperliquid for BTC-PERP."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [
+    "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run"
+  ],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Calls only the PitGate deterministic Modal MCP server in allowed_peers plus page-local read-only site actions."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "pitgate",
+    "front_man": "pitgate_front_man",
+    "available": true,
+    "transport": "streamable-http",
+    "stateless": true,
+    "url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp",
+    "server_llm_cost_usd": 0,
+    "tools": [
+      {
+        "name": "pitgate_get_certificate",
+        "readOnlyHint": true,
+        "description": "Return the SHA-256 signed AuditCertificate for the active APPROVED model."
+      },
+      {
+        "name": "pitgate_scan",
+        "readOnlyHint": true,
+        "description": "Run a strictly Point-in-Time Pre-LLM Funnel scan for one or more symbols at an explicit UTC ISO-8601 as_of_time."
+      },
+      {
+        "name": "pitgate_what_if",
+        "readOnlyHint": true,
+        "description": "Evaluate [p05, p95]-bounded feature overrides and closest single-feature decision flip thresholds at an explicit UTC ISO-8601 as_of_time."
+      },
+      {
+        "name": "pitgate_get_schema",
+        "readOnlyHint": true,
+        "description": "Return the canonical 24-feature schema hash, 4 economic clusters, and active dev [p05, p95] bounds."
+      }
+    ]
+  },
+  "theme": {
+    "primary": "#059669"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "pitgate",
+        "front_man": "pitgate_front_man",
+        "aliases": [
+          "pitgate",
+          "pitgate_front_man"
+        ],
+        "url": "pitgate"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": true
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_audit_certificate",
+      "verify_certificate_sha256",
+      "run_funnel_scan",
+      "run_what_if_scenario"
+    ]
+  }
+}
