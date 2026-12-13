@@ -35,7 +35,7 @@
 
 ## 3. Synthetic Red-Team, External Audit & Controlled Sandbox Results
 
-> **Synthetic Sandbox Notice:** `planted_edge_sandbox` is a controlled synthetic validation sandbox used to verify end-to-end Firewall approval and Pre-LLM Funnel triage—not a claim of live-market alpha.
+> **Synthetic Upper-Bound Notice (`planted_edge_sandbox`):** `planted_edge_sandbox` is a controlled **synthetic upper-bound** validation sandbox used to verify end-to-end Firewall approval and Pre-LLM Funnel triage under a strong planted signal—never a claim of live-market alpha or expected production call-reduction floor.
 
 | Scenario | Firewall Status | Configuration | Evaluated | Forwarded | Downstream LLM Calls | Call Reduction vs A | PitGate CPU p50 / p95 (ms) | Modeled Budget Cost | Modeled Frontier Cost | Modeled Frontier Latency | Blocks Unverified? |
 | --- | :---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |

@@ -47,6 +47,7 @@ By moving to **`4h` bars across 5 perpetual pairs**:
 
 - Each pair covers **~833 calendar days** (`4,998` closed bars after dropping 1 in-progress live candle per pair).
 - The 30% holdout spans **~250 calendar days** across 5 markets, lifting the effective uniqueness-weighted holdout sample size (`n_effective_holdout`) to **`2,720.25`** (experiments 1, 2, 4) and **`2,733.25`** (experiment 3).
+- **Cross-Asset Correlation Caveat (`K_eff`):** `n_effective_holdout` accounts for temporal Triple-Barrier label overlap *within* each symbol, but crypto perpetuals (`ARB`, `AVAX`, `BTC`, `ETH`, `SOL`) exhibit strong cross-sectional return correlation (`rho_mean > 0`). Accordingly, the effective independent asset count is bounded by `K_eff = K / (1 + (K - 1) * max(rho_mean, 0)) < 5`, meaning true cross-sectionally independent holdout degrees of freedom are lower than raw pooled `n_effective_holdout`.
 - All rolling features, regime states, and triple-barrier labels remain strictly isolated by `symbol` sorted ascending by `event_time` (UTC microseconds).
 
 ---

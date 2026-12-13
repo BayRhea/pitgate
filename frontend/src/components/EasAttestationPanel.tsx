@@ -28,7 +28,7 @@ import {
   buildRegisterSchemaCalldata,
   encodePitgateAttestationData,
   extractAttestationUidFromLogs,
-  parseGetSchemaResultUid,
+  isSchemaRegisteredOnChain,
   payloadFromAuditCertificate,
 } from "../utils/easCalldata";
 import type {
@@ -271,8 +271,7 @@ export function EasAttestationPanel({
       if (typeof rawResult !== "string") {
         return false;
       }
-      const returnedUid = parseGetSchemaResultUid(rawResult);
-      return returnedUid === PITGATE_EAS_SCHEMA_UID.toLowerCase();
+      return isSchemaRegisteredOnChain(rawResult, PITGATE_EAS_SCHEMA_UID);
     },
     []
   );
@@ -504,6 +503,14 @@ export function EasAttestationPanel({
               {CONFIRMED_REAL_MARKET_4H_ATTESTATION.txHash}
             </div>
           </div>
+        </div>
+
+        <div className="mt-2.5 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[11px] text-slate-700 dark:text-slate-300">
+          <span className="font-semibold text-amber-800 dark:text-amber-300">
+            Trust Boundary (Schema #{CONFIRMED_REAL_MARKET_4H_ATTESTATION.schemaIndex}):
+          </span>{" "}
+          {CONFIRMED_REAL_MARKET_4H_ATTESTATION.schemaCreatorNote}{" "}
+          {CONFIRMED_REAL_MARKET_4H_ATTESTATION.trustBoundaryNote}
         </div>
       </div>
 

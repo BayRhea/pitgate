@@ -68,7 +68,13 @@ from pitgate.core.features import (
     FEATURE_SCHEMA_SHA256,
 )
 from pitgate.firewall.gate import _serialize_certificate_payload
-from pitgate.firewall.predictions_audit import PredictionSchemaError, audit_predictions
+from pitgate.firewall.predictions_audit import (
+    MAX_PREDICTION_COLUMNS,
+    MAX_PREDICTION_TRIALS,
+    PredictionSchemaError,
+    audit_predictions,
+    compute_predictions_audit_advisories,
+)
 from pitgate.funnel.predictor import FunnelPredictor, WhatIfResult
 from pitgate.pit_store.store import PITStore
 from specs.contracts import (
@@ -81,6 +87,7 @@ from specs.contracts import (
 
 DEFAULT_ARTIFACT_DIR: Path = _REPO_ROOT / "artifacts" / "demo_approved"
 DEFAULT_RATE_LIMIT_PER_MINUTE: int = 60
+MAX_AUDIT_PREDICTIONS_BODY_BYTES: int = 1_048_576  # 1 MiB raw HTTP body limit
 
 _OAW_MANIFEST_PATHS: dict[str, str] = {
     "/.well-known/agent-manifest.json": ".well-known/agent-manifest.json",
@@ -186,9 +193,14 @@ class _RateLimitMiddleware:
     def _extract_client_ip(scope: Scope) -> str:
         for raw_name, raw_value in scope.get("headers", ()):
             if raw_name.lower() == b"x-forwarded-for":
-                first_ip = raw_value.decode("latin-1").split(",")[0].strip()
-                if first_ip:
-                    return first_ip
+                parts = [
+                    p.strip()
+                    for p in raw_value.decode("latin-1").split(",")
+                    if p.strip()
+                ]
+                if parts:
+                    # Trust the rightmost proxy-appended IP, never the spoofable leftmost value.
+                    return parts[-1]
         client = scope.get("client")
         if client and client[0]:
             return str(client[0])
@@ -217,6 +229,90 @@ class _RateLimitMiddleware:
             return
 
         await self.app(scope, receive, send)
+
+
+class _AuditBodyLimitMiddleware:
+    """Pure ASGI raw-byte guard enforcing a 1 MiB ceiling on POST /v1/audit-predictions
+    strictly before JSON or Pydantic parsing (returns HTTP 413)."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        max_bytes: int = MAX_AUDIT_PREDICTIONS_BODY_BYTES,
+    ) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or str(scope.get("method", "")).upper() != "POST"
+            or str(scope.get("path", "")) != "/v1/audit-predictions"
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        # Fast-reject via Content-Length before reading body
+        for raw_name, raw_value in scope.get("headers", ()):
+            if raw_name.lower() == b"content-length":
+                try:
+                    declared_len = int(raw_value.decode("latin-1").strip())
+                except ValueError:
+                    declared_len = -1
+                if declared_len > self.max_bytes:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={
+                            "detail": (
+                                f"Payload too large: {declared_len} bytes exceeds "
+                                f"limit of {self.max_bytes} bytes."
+                            )
+                        },
+                    )
+                    await response(scope, receive, send)
+                    return
+
+        # Stream-count raw chunks (protects against chunked transfer or spoofed Content-Length)
+        chunks: list[bytes] = []
+        total_bytes = 0
+        while True:
+            message = await receive()
+            msg_type = message.get("type")
+            if msg_type == "http.disconnect":
+                return
+            if msg_type != "http.request":
+                continue
+            chunk = message.get("body", b"")
+            if chunk:
+                total_bytes += len(chunk)
+                if total_bytes > self.max_bytes:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={
+                            "detail": (
+                                f"Payload too large: body exceeds limit of "
+                                f"{self.max_bytes} bytes."
+                            )
+                        },
+                    )
+                    await response(scope, receive, send)
+                    return
+                chunks.append(chunk)
+            if not message.get("more_body", False):
+                break
+
+        full_body = b"".join(chunks)
+        body_sent = False
+
+        async def replay_receive() -> dict[str, Any]:
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": full_body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        await self.app(scope, replay_receive, send)
 
 
 class _ServingContext:
@@ -374,6 +470,7 @@ def create_app(
     predictor: FunnelPredictor | None = None,
     cors_origins: list[str] | None = None,
     rate_limit_per_minute: int | None = None,
+    max_audit_body_bytes: int | None = None,
 ) -> FastAPI:
     """Build the unified PitGate FastAPI + Stateless Streamable HTTP MCP application."""
     ctx = _ServingContext(
@@ -406,6 +503,17 @@ def create_app(
     )
 
     effective_rate_limit = _resolve_rate_limit(rate_limit_per_minute)
+    effective_body_limit = (
+        max(0, int(max_audit_body_bytes))
+        if max_audit_body_bytes is not None
+        else (MAX_AUDIT_PREDICTIONS_BODY_BYTES if effective_rate_limit > 0 else 0)
+    )
+    if effective_body_limit > 0:
+        fastapi_app.add_middleware(
+            _AuditBodyLimitMiddleware,
+            max_bytes=effective_body_limit,
+        )
+
     if effective_rate_limit > 0:
         fastapi_app.add_middleware(
             _RateLimitMiddleware,
@@ -478,6 +586,19 @@ def create_app(
 
     @fastapi_app.post("/v1/audit-predictions", response_model=AuditCertificate)
     def audit_predictions_endpoint(request: AuditPredictionsRequest) -> JSONResponse:
+        if request.n_trials > MAX_PREDICTION_TRIALS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"n_trials exceeds maximum allowed variants ({MAX_PREDICTION_TRIALS}).",
+            )
+        # Guard against oversized column schemas on dict/record inputs
+        if request.records:
+            first_keys = len(request.records[0].model_dump(mode="python"))
+            if first_keys > MAX_PREDICTION_COLUMNS:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Too many columns ({first_keys} > {MAX_PREDICTION_COLUMNS}).",
+                )
         try:
             cert = audit_predictions(
                 request.records,
@@ -488,8 +609,26 @@ def create_app(
             )
         except (PredictionSchemaError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        advisories = compute_predictions_audit_advisories(
+            request.records,
+            n_trials=request.n_trials,
+            cost_bps=request.cost_bps,
+        )
+        headers: dict[str, str] = {
+            "X-PitGate-N-Trials-Disclaimer": str(
+                advisories["self_reported_n_trials_disclaimer"]
+            ),
+        }
+        if advisories.get("rho_mean") is not None:
+            headers["X-PitGate-Cross-Sectional-Rho-Mean"] = str(advisories["rho_mean"])
+            headers["X-PitGate-Cross-Sectional-Keff"] = str(advisories["k_effective"])
+        if advisories.get("cross_sectional_correlation_warning"):
+            headers["X-PitGate-Cross-Sectional-Warning"] = str(
+                advisories["cross_sectional_correlation_warning"]
+            )
         return JSONResponse(
-            content=_serialize_certificate_payload(cert, exclude_signature=False)
+            content=_serialize_certificate_payload(cert, exclude_signature=False),
+            headers=headers,
         )
 
     @fastapi_app.get("/.well-known/agent-manifest.json")

@@ -83,6 +83,11 @@ def compute_dsr(
 ) -> float:
     """Compute Deflated Sharpe Ratio (Bailey & López de Prado, 2014).
 
+    Uses per-bar (non-annualized) Sharpe ratio `sr_hat` and raw Pearson kurtosis
+    `kappa` (`fisher=False`, i.e. `3.0` for a normal distribution) so the
+    variance denominator `1 - g3 * sr_hat + ((kappa - 1) / 4) * sr_hat**2`
+    reduces to `1 + 0.5 * sr_hat**2` under Gaussian returns.
+
     Returns probability in `[0.0, 1.0]` that the observed per-period Sharpe ratio
     exceeds the expected maximum Sharpe ratio under `n_trials` multiple testing.
     """
