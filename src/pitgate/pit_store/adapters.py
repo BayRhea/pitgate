@@ -157,8 +157,9 @@ class HyperliquidAdapter(BaseDataAdapter):
         timeout: float = 20.0,
         client: httpx.Client | None = None,
         reference_time: datetime | pd.Timestamp | str | None = None,
-        max_retries: int = 3,
-        backoff_base_seconds: float = 0.5,
+        max_retries: int = 6,
+        backoff_base_seconds: float = 2.0,
+        request_delay_s: float = 0.35,
         max_funding_pages: int = 200,
     ) -> None:
         self.info_url = info_url
@@ -171,6 +172,7 @@ class HyperliquidAdapter(BaseDataAdapter):
         )
         self.max_retries = max(1, int(max_retries))
         self.backoff_base_seconds = max(0.0, float(backoff_base_seconds))
+        self.request_delay_s = max(0.0, float(request_delay_s))
         self.max_funding_pages = max(1, int(max_funding_pages))
         self.last_dropped_unclosed_count: int = 0
         self.last_dropped_unclosed_by_symbol: dict[str, int] = {}
@@ -185,9 +187,23 @@ class HyperliquidAdapter(BaseDataAdapter):
             return normalize_utc_us_timestamp(self.reference_time)
         return normalize_utc_us_timestamp(datetime.now(timezone.utc))
 
+    @staticmethod
+    def _parse_retry_after_seconds(resp: httpx.Response | None) -> float | None:
+        if resp is None:
+            return None
+        header = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
+        if not header:
+            return None
+        try:
+            val = float(header.strip())
+            return max(0.0, val)
+        except ValueError:
+            return None
+
     def _post_info(self, client: httpx.Client, payload: dict[str, Any]) -> Any:
         last_exc: Exception | None = None
         for attempt in range(self.max_retries):
+            retry_after: float | None = None
             try:
                 resp = client.post(self.info_url, json=payload)
                 resp.raise_for_status()
@@ -196,12 +212,20 @@ class HyperliquidAdapter(BaseDataAdapter):
                 status = exc.response.status_code if exc.response is not None else 0
                 if status not in (429,) and status < 500:
                     raise
+                retry_after = self._parse_retry_after_seconds(exc.response)
                 last_exc = exc
             except (httpx.TransportError, httpx.TimeoutException) as exc:
                 last_exc = exc
 
-            if attempt + 1 < self.max_retries and self.backoff_base_seconds > 0.0:
-                time.sleep(self.backoff_base_seconds * (2**attempt))
+            if attempt + 1 < self.max_retries:
+                if retry_after is not None:
+                    delay = retry_after
+                elif self.backoff_base_seconds > 0.0:
+                    delay = self.backoff_base_seconds * (2**attempt)
+                else:
+                    delay = 0.0
+                if delay > 0.0:
+                    time.sleep(delay)
 
         assert last_exc is not None
         raise last_exc
@@ -217,9 +241,11 @@ class HyperliquidAdapter(BaseDataAdapter):
         funding_rows: list[dict[str, Any]] = []
         cursor_ms = start_ms
 
-        for _ in range(self.max_funding_pages):
+        for page_idx in range(self.max_funding_pages):
             if cursor_ms > end_ms:
                 break
+            if page_idx > 0 and self.request_delay_s > 0.0:
+                time.sleep(self.request_delay_s)
             funding_payload = {
                 "type": "fundingHistory",
                 "coin": coin,
@@ -379,7 +405,9 @@ class HyperliquidAdapter(BaseDataAdapter):
 
         frames: list[pd.DataFrame] = []
         if self._external_client is not None:
-            for sym in symbols:
+            for sym_idx, sym in enumerate(symbols):
+                if sym_idx > 0 and self.request_delay_s > 0.0:
+                    time.sleep(self.request_delay_s)
                 coin = sym.strip().upper()
                 frame, dropped = self._fetch_symbol_bars(
                     self._external_client, coin, start_ms, end_ms, interval, ref_ts
@@ -390,7 +418,9 @@ class HyperliquidAdapter(BaseDataAdapter):
                     frames.append(frame)
         else:
             with httpx.Client(timeout=self.timeout) as client:
-                for sym in symbols:
+                for sym_idx, sym in enumerate(symbols):
+                    if sym_idx > 0 and self.request_delay_s > 0.0:
+                        time.sleep(self.request_delay_s)
                     coin = sym.strip().upper()
                     frame, dropped = self._fetch_symbol_bars(
                         client, coin, start_ms, end_ms, interval, ref_ts

@@ -23,6 +23,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import time
 from typing import Any
 
 import numpy as np
@@ -208,15 +209,69 @@ def _load_dataset(
     else:
         now_utc = datetime.now(timezone.utc)
         start_utc = now_utc - timedelta(days=days)
-        adapter = HyperliquidAdapter(reference_time=now_utc)
-        df = adapter.fetch_bars(
-            symbols=symbols,
-            start_time=start_utc,
-            end_time=now_utc,
-            interval=interval,
+        symbol_cache_dir = output_dir / "symbol_cache"
+        symbol_cache_dir.mkdir(parents=True, exist_ok=True)
+        adapter = HyperliquidAdapter(
+            reference_time=now_utc,
+            max_retries=6,
+            backoff_base_seconds=2.0,
+            request_delay_s=0.35,
         )
-        if df.empty:
+
+        symbol_frames: list[pd.DataFrame] = []
+        dropped_by_symbol: dict[str, int] = {}
+        fetched_any = False
+
+        for sym in symbols:
+            coin = sym.strip().upper()
+            sym_parquet = symbol_cache_dir / f"{coin}_{interval}.parquet"
+            sym_meta_path = symbol_cache_dir / f"{coin}_{interval}.meta.json"
+
+            if sym_parquet.exists() and sym_meta_path.exists():
+                sym_df = pd.read_parquet(sym_parquet)
+                sym_meta = json.loads(sym_meta_path.read_text(encoding="utf-8"))
+                dropped_by_symbol[coin] = int(sym_meta.get("dropped_unclosed", 0))
+                if not sym_df.empty:
+                    symbol_frames.append(sym_df)
+                continue
+
+            if fetched_any:
+                time.sleep(1.0)
+            sym_df = adapter.fetch_bars(
+                symbols=[coin],
+                start_time=start_utc,
+                end_time=now_utc,
+                interval=interval,
+            )
+            fetched_any = True
+            dropped_cnt = int(adapter.last_dropped_unclosed_by_symbol.get(coin, 0))
+            dropped_by_symbol[coin] = dropped_cnt
+            if sym_df.empty:
+                raise RuntimeError(f"Hyperliquid live fetch returned zero closed bars for {coin}.")
+            sym_df.to_parquet(sym_parquet, index=False)
+            sym_meta_path.write_text(
+                json.dumps(
+                    {
+                        "symbol": coin,
+                        "interval": interval,
+                        "days": days,
+                        "row_count": int(len(sym_df)),
+                        "dropped_unclosed": dropped_cnt,
+                        "fetched_at_utc": now_utc.isoformat(),
+                    },
+                    indent=2,
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+            )
+            symbol_frames.append(sym_df)
+
+        if not symbol_frames:
             raise RuntimeError("Hyperliquid live fetch returned zero closed bars.")
+        df = pd.concat(symbol_frames, ignore_index=True)
+        df["event_time"] = pd.to_datetime(df["event_time"], utc=True).dt.as_unit("us")
+        df = df.sort_values(["symbol", "event_time"], kind="mergesort").reset_index(drop=True)
+
         cache_path = output_dir / f"hyperliquid_{interval}_bars.parquet"
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         df.to_parquet(cache_path, index=False)
@@ -224,8 +279,8 @@ def _load_dataset(
             "mode": "live_fetch",
             "parquet_path": str(cache_path.resolve()),
             "dataset_sha256": _sha256_file(cache_path),
-            "dropped_unclosed_total": adapter.last_dropped_unclosed_count,
-            "dropped_unclosed_by_symbol": dict(adapter.last_dropped_unclosed_by_symbol),
+            "dropped_unclosed_total": int(sum(dropped_by_symbol.values())),
+            "dropped_unclosed_by_symbol": dropped_by_symbol,
         }
 
     if df.empty:
