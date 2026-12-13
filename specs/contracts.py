@@ -195,3 +195,46 @@ class WhatIfRequest(BaseModel):
     @classmethod
     def _normalize_as_of_time(cls, v: datetime) -> datetime:
         return _ensure_utc_microseconds(v)
+
+
+MAX_API_PREDICTION_RECORDS: int = 10_000
+
+
+class PredictionRecord(BaseModel):
+    """Single timestamped external prediction record for strategy-agnostic auditing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str = Field(..., min_length=1, max_length=32)
+    decision_time: str | datetime | None = Field(default=None)
+    as_of_time: str | datetime | None = Field(default=None)
+    exit_time: str | datetime | None = Field(default=None)
+    horizon: str | int | float | None = Field(default=None)
+    predicted_prob: float
+    y_true: int | float
+    net_return: float | None = Field(default=None)
+    gross_return: float | None = Field(default=None)
+    market_return: float | None = Field(default=None)
+    cost_bps: float | None = Field(default=None, ge=0.0, le=10_000.0)
+
+    @field_validator("symbol")
+    @classmethod
+    def _normalize_symbol(cls, v: str) -> str:
+        cleaned = v.strip().upper()
+        if not cleaned:
+            raise ValueError("symbol must not be empty")
+        return cleaned
+
+
+class AuditPredictionsRequest(BaseModel):
+    """Request payload for POST /v1/audit-predictions (bounded to 10,000 records)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    records: list[PredictionRecord] = Field(
+        ..., min_length=1, max_length=MAX_API_PREDICTION_RECORDS
+    )
+    model_id: str = Field(default="external-predictions", min_length=1, max_length=128)
+    n_trials: int = Field(default=1, ge=1, le=1_000_000)
+    cost_bps: float = Field(default=15.0, ge=0.0, le=10_000.0)
+    decision_threshold: float = Field(default=0.50, ge=0.0, le=1.0)

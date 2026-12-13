@@ -66,10 +66,13 @@ from pitgate.core.features import (
     FEATURE_NAMES,
     FEATURE_SCHEMA_SHA256,
 )
+from pitgate.firewall.gate import _serialize_certificate_payload
+from pitgate.firewall.predictions_audit import PredictionSchemaError, audit_predictions
 from pitgate.funnel.predictor import FunnelPredictor, WhatIfResult
 from pitgate.pit_store.store import PITStore
 from specs.contracts import (
     AuditCertificate,
+    AuditPredictionsRequest,
     ScanRequest,
     ScanResponse,
     WhatIfRequest,
@@ -439,6 +442,22 @@ def create_app(
             return active.what_if(request, data=data)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @fastapi_app.post("/v1/audit-predictions", response_model=AuditCertificate)
+    def audit_predictions_endpoint(request: AuditPredictionsRequest) -> JSONResponse:
+        try:
+            cert = audit_predictions(
+                request.records,
+                model_id=request.model_id,
+                n_trials=request.n_trials,
+                cost_bps=request.cost_bps,
+                decision_threshold=request.decision_threshold,
+            )
+        except (PredictionSchemaError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return JSONResponse(
+            content=_serialize_certificate_payload(cert, exclude_signature=False)
+        )
 
     # CRITICAL MOUNT RULE: mount MCP at root AFTER all custom REST routes
     # so Streamable HTTP serves at /mcp without /mcp/mcp double-prefixing.

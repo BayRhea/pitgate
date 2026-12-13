@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.BayRhea/pitgate",
+  "title": "PitGate — Deterministic Overfitting Firewall & Pre-LLM Funnel",
+  "description": "Deterministic Overfitting Firewall & Explainable Pre-LLM Middleware for Autonomous Quant & DeFi Agents. Enforces Point-in-Time causality, CPCV + PBO/DSR/calibration gates, and C++ Clustered SHAP pre-filtering with $0.00 runtime LLM cost.",
+  "version": "0.2.0",
+  "websiteUrl": "https://bayrhea.github.io/pitgate/",
+  "repository": {
+    "url": "https://github.com/BayRhea/pitgate",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "pitgate",
+      "version": "0.2.0",
+      "transport": {
+        "type": "streamable-http",
+        "url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp"
+      }
+    }
+  ]
+}
