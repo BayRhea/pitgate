@@ -44,6 +44,37 @@ import type {
 
 type ActiveTab = "dashboard" | "verifier" | "eas";
 
+interface PitGateWindowBridge {
+  getAuditCertificate: () => {
+    mode: OperatingMode;
+    as_of_time: string;
+    threshold: number;
+    certificate: AuditCertificate;
+    eas_attestation: typeof CONFIRMED_REAL_MARKET_4H_ATTESTATION;
+  };
+  runFunnelScan: (args?: { threshold?: number; symbol?: string }) => {
+    mode: OperatingMode;
+    as_of_time: string;
+    threshold: number;
+    selected_symbol: string;
+    scan: ScanResponse;
+  };
+  runWhatIfScenario: (args?: {
+    symbol?: string;
+    overrides?: Record<string, number>;
+  }) => {
+    mode: OperatingMode;
+    as_of_time: string;
+    symbol: string;
+    threshold: number;
+    result: WhatIfResult;
+  };
+}
+
+interface PitGateWindow extends Window {
+  __PITGATE_BRIDGE__?: PitGateWindowBridge;
+}
+
 export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
@@ -232,6 +263,99 @@ export default function App() {
       setIsSubmittingWhatIf(false);
     }
   }, [apiBaseUrl, effectiveSymbol, asOfTime, overrideValues, threshold]);
+
+  useEffect(() => {
+    const win = window as PitGateWindow;
+    win.__PITGATE_BRIDGE__ = {
+      getAuditCertificate: () => ({
+        mode,
+        as_of_time: asOfTime,
+        threshold,
+        certificate: activeCertificate,
+        eas_attestation: CONFIRMED_REAL_MARKET_4H_ATTESTATION,
+      }),
+      runFunnelScan: (args) => {
+        const nextThreshold =
+          typeof args?.threshold === "number" &&
+          args.threshold >= 0.05 &&
+          args.threshold <= 0.99
+            ? args.threshold
+            : threshold;
+        if (nextThreshold !== threshold) {
+          handleThresholdChange(nextThreshold);
+        }
+        const scanData =
+          mode === "live" && liveScan
+            ? {
+                ...liveScan,
+                results: liveScan.results.map((item) => ({
+                  ...item,
+                  passed_funnel: item.calibrated_score >= nextThreshold,
+                })),
+                passed_count: liveScan.results.filter(
+                  (i) => i.calibrated_score >= nextThreshold
+                ).length,
+                filtered_count: liveScan.results.filter(
+                  (i) => i.calibrated_score < nextThreshold
+                ).length,
+              }
+            : buildOfflineScanResponse(asOfTime, nextThreshold);
+        const requestedSymbol =
+          typeof args?.symbol === "string" &&
+          scanData.results.some((r) => r.symbol === args.symbol)
+            ? args.symbol
+            : effectiveSymbol;
+        if (requestedSymbol !== selectedSymbol) {
+          handleSelectSymbol(requestedSymbol);
+        }
+        return {
+          mode,
+          as_of_time: asOfTime,
+          threshold: nextThreshold,
+          selected_symbol: requestedSymbol,
+          scan: scanData,
+        };
+      },
+      runWhatIfScenario: (args) => {
+        const targetSymbol =
+          typeof args?.symbol === "string" && args.symbol.trim().length > 0
+            ? args.symbol.trim()
+            : effectiveSymbol;
+        const base = getBaselineFeatures(targetSymbol);
+        const mergedOverrides: Record<string, number> = {
+          ...base,
+          ...(args?.overrides ?? overrideValues),
+        };
+        const result = runOfflineWhatIf(
+          targetSymbol,
+          asOfTime,
+          mergedOverrides,
+          threshold
+        );
+        return {
+          mode,
+          as_of_time: asOfTime,
+          symbol: targetSymbol,
+          threshold,
+          result,
+        };
+      },
+    };
+    return () => {
+      delete win.__PITGATE_BRIDGE__;
+    };
+  }, [
+    mode,
+    asOfTime,
+    threshold,
+    activeCertificate,
+    liveScan,
+    effectiveSymbol,
+    selectedSymbol,
+    overrideValues,
+    handleThresholdChange,
+    handleSelectSymbol,
+  ]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">

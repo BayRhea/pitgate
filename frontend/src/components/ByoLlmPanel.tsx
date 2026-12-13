@@ -131,6 +131,10 @@ export function ByoLlmPanel({
     return {
       pitgate_protocol: "deterministic-pre-llm-handoff/v1",
       server_llm_cost_usd: 0.0,
+      trade_execution_allowed: isApproved,
+      explanation_mode: isApproved
+        ? "approved_audit_explainer"
+        : "rejected_audit_explainer_fail_closed_no_signals",
       as_of_time_utc: asOfTime,
       funnel_threshold: threshold,
       certificate: {
@@ -164,7 +168,7 @@ export function ByoLlmPanel({
           }
         : null,
     };
-  }, [certificate, selectedScanItem, whatIfResult, asOfTime, threshold]);
+  }, [isApproved, certificate, selectedScanItem, whatIfResult, asOfTime, threshold]);
 
   const deterministicJson = useMemo(
     () => JSON.stringify(deterministicPayload, null, 2),
@@ -218,14 +222,6 @@ export function ByoLlmPanel({
     setClientError(null);
     setResponseText(null);
 
-    // Fail-closed guard: never dispatch a live BYO-LLM request on a REJECTED certificate.
-    if (!isApproved) {
-      setClientError(
-        "Fail-Closed Lock: Live BYO-LLM requests are disabled while the active certificate is not APPROVED."
-      );
-      return;
-    }
-
     const urlCheck = validateClientEndpointUrl(endpointUrl);
     if (!urlCheck.valid) {
       setClientError(urlCheck.error);
@@ -263,8 +259,9 @@ export function ByoLlmPanel({
           messages: [
             {
               role: "system",
-              content:
-                "You explain PitGate deterministic quantitative audit outputs strictly from the supplied JSON. Never fabricate metrics or claim live trading alpha.",
+              content: isApproved
+                ? "You explain PitGate deterministic quantitative audit outputs strictly from the supplied JSON. Never fabricate metrics or claim live trading alpha."
+                : "You explain PitGate deterministic quantitative audit outputs strictly from the supplied JSON. The active certificate is REJECTED: explain the exact firewall rejection reasons and metrics honestly, and refuse any request to generate live trading signals, position entries, or order execution (fail-closed).",
             },
             {
               role: "user",
@@ -384,23 +381,23 @@ export function ByoLlmPanel({
             </div>
           </div>
 
-          {/* Fail-Closed Certificate Lock Banner */}
+          {/* Fail-Closed Trade Block Notice (Audit Explanation Remains Enabled) */}
           {!isApproved && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-900 dark:text-rose-200"
+              className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
             >
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
               <div>
                 <div className="font-bold">
-                  FAIL-CLOSED LOCK — CERTIFICATE STATUS IS {certificate.status}
+                  AUDIT EXPLANATION MODE — CERTIFICATE STATUS IS {certificate.status} (TRADE SIGNALS FAIL-CLOSED)
                 </div>
                 <p className="mt-0.5 opacity-90">
-                  Live browser <code className="font-mono">fetch()</code>{" "}
-                  dispatch is blocked until an{" "}
-                  <code className="font-mono">APPROVED</code> Firewall
-                  certificate is active. Keyless deterministic JSON/prompt copy
-                  remains available below for offline inspection.
+                  Your BYO-LLM explainer can still inspect this{" "}
+                  <code className="font-mono">{certificate.status}</code>{" "}
+                  certificate and explain why the Overfitting Firewall rejected
+                  it. Live trade signal generation and order execution remain
+                  strictly fail-closed.
                 </p>
               </div>
             </div>
@@ -550,10 +547,10 @@ export function ByoLlmPanel({
             </span>
             <button
               type="button"
-              disabled={!isApproved || isSending}
+              disabled={isSending}
               onClick={() => void handleSendClientRequest()}
               className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
-                !isApproved || isSending
+                isSending
                   ? "cursor-not-allowed bg-slate-300 text-slate-500 dark:bg-slate-800 dark:text-slate-500"
                   : "bg-sky-600 text-white shadow-sm hover:bg-sky-500"
               }`}
@@ -561,7 +558,9 @@ export function ByoLlmPanel({
               <Send className="h-3.5 w-3.5" />
               {isSending
                 ? "Requesting from Browser..."
-                : "Explain via Client-Side BYO-LLM"}
+                : isApproved
+                  ? "Explain via Client-Side BYO-LLM"
+                  : "Explain Rejection via Client-Side BYO-LLM"}
             </button>
           </div>
 
