@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Database,
+  ExternalLink,
   FileCheck2,
   LayoutDashboard,
   Link2,
@@ -33,6 +34,7 @@ import {
   getBaselineFeatures,
   runOfflineWhatIf,
 } from "./data/sampleDataset";
+import { CONFIRMED_REAL_MARKET_4H_ATTESTATION } from "./utils/easCalldata";
 import type {
   AuditCertificate,
   OperatingMode,
@@ -246,8 +248,18 @@ export default function App() {
                   PitGate
                 </h1>
                 <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                  v0.1
+                  v0.2
                 </span>
+                <a
+                  href={CONFIRMED_REAL_MARKET_4H_ATTESTATION.easscanUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+                >
+                  <Link2 className="h-2.5 w-2.5" />
+                  Base Sepolia EAS
+                  <ExternalLink className="h-2.5 w-2.5" />
+                </a>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Deterministic Overfitting Firewall &amp; Explainable Pre-LLM

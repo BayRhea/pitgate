@@ -99,3 +99,20 @@ In quantitative finance, a validation gate that approves every baseline model on
 - **Zero False Promotion:** Even when a pipeline is strictly causal (`causality_passed = true`) and well-calibrated (`ECE = 0.023`), PitGate refuses to certify deployment when out-of-sample net-of-cost signal fails CPCV stability (`PBO`), multiple-testing deflation (`DSR`), and discrimination (`AUC`) thresholds.
 - **No Threshold Gaming:** All 9 policy gates remained locked to `specs/audit_policy.yaml` (`SHA-256: d30145eff8240bff4ad8adad46c58d269e58a26cb4b8b16b03ad512b1714ac3c`). **We do not claim alpha we did not measure.**
 - **Cryptographic Auditability:** Every experiment produced a signed, SHA-256-hashed certificate verifying exact dataset, policy, and feature-schema provenance.
+
+---
+
+## 6. On-Chain EAS Verification (Base Sepolia)
+
+The honest `REJECTED` verdict for `exp4_honest_causal` (`hyperliquid-4h-exp4_honest_causal`) is permanently anchored on **Base Sepolia** (`chainId = 84532`) via the Ethereum Attestation Service (EAS) and archived in [`attestations/base_sepolia_real_market_4h.json`](attestations/base_sepolia_real_market_4h.json):
+
+| Field | Verified Value |
+| --- | --- |
+| **Network** | Base Sepolia (`chainId: 84532`) |
+| **EAS Contract** | `0x4200000000000000000000000000000000000021` |
+| **Schema UID** | [`0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1`](https://base-sepolia.easscan.org/schema/view/0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1) |
+| **Attestation UID** | [`0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa`](https://base-sepolia.easscan.org/attestation/view/0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa) |
+| **Transaction Hash** | [`0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97`](https://sepolia.basescan.org/tx/0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97) |
+| **Certificate SHA-256** | `0x0b5b8ed7ad6eb064e7c448055397a7d5bb93610edecc80df5eaa96a48c3f2600` |
+| **Dataset SHA-256** | `6ec88d1a4dc46183e467e0859729a54981af9468f8e021cbd6ac2d51babce3da` |
+| **Policy Version** | `v0.1:d30145eff8240bff` (`auditedAtUnix = 1797150091`) |

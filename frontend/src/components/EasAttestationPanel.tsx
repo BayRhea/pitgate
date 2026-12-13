@@ -19,6 +19,7 @@ import {
   BASE_SEPOLIA_NETWORK_NAME,
   BASE_SEPOLIA_RPC_URL,
   BASE_SEPOLIA_SCHEMA_REGISTRY,
+  CONFIRMED_REAL_MARKET_4H_ATTESTATION,
   PITGATE_EAS_SCHEMA,
   PITGATE_EAS_SCHEMA_UID,
   REAL_MARKET_EXP4_PAYLOAD,
@@ -432,6 +433,80 @@ export function EasAttestationPanel({
 
   return (
     <section className="space-y-6">
+      {/* Confirmed On-Chain Proof Card */}
+      <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5 shadow-sm dark:border-emerald-500/30 dark:bg-emerald-950/20">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            <h2 className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">
+              Confirmed On-Chain Proof (Base Sepolia EAS)
+            </h2>
+            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+              {CONFIRMED_REAL_MARKET_4H_ATTESTATION.status}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+            <a
+              href={CONFIRMED_REAL_MARKET_4H_ATTESTATION.easscanUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-white px-2.5 py-1 font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-slate-800"
+            >
+              EASScan Attestation
+              <ExternalLink className="h-3 w-3" />
+            </a>
+            <a
+              href={CONFIRMED_REAL_MARKET_4H_ATTESTATION.easscanSchemaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              EASScan Schema
+              <ExternalLink className="h-3 w-3" />
+            </a>
+            <a
+              href={CONFIRMED_REAL_MARKET_4H_ATTESTATION.basescanTxUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 font-semibold text-sky-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300 dark:hover:bg-slate-800"
+            >
+              BaseScan Tx
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-emerald-500/20 bg-white/80 p-3 font-mono text-[11px] dark:bg-slate-950/60 sm:grid-cols-3">
+          <div>
+            <span className="text-[10px] uppercase text-slate-500 dark:text-slate-400">
+              Model &amp; Verdict
+            </span>
+            <div className="mt-0.5 text-slate-800 dark:text-slate-200">
+              {CONFIRMED_REAL_MARKET_4H_ATTESTATION.modelId} ·{" "}
+              <span className="font-bold text-rose-600 dark:text-rose-400">
+                {CONFIRMED_REAL_MARKET_4H_ATTESTATION.auditStatus}
+              </span>
+            </div>
+          </div>
+          <div>
+            <span className="text-[10px] uppercase text-slate-500 dark:text-slate-400">
+              Attestation UID
+            </span>
+            <div className="mt-0.5 truncate text-slate-800 dark:text-slate-200">
+              {CONFIRMED_REAL_MARKET_4H_ATTESTATION.attestationUid}
+            </div>
+          </div>
+          <div>
+            <span className="text-[10px] uppercase text-slate-500 dark:text-slate-400">
+              Transaction Hash
+            </span>
+            <div className="mt-0.5 truncate text-slate-800 dark:text-slate-200">
+              {CONFIRMED_REAL_MARKET_4H_ATTESTATION.txHash}
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900/80">
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-4">

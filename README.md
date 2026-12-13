@@ -213,7 +213,11 @@ PitGate publishes Open Agentic Web / Doorframe discovery manifests parity-checke
 PitGate supports deterministic **Ethereum Attestation Service (EAS)** anchoring of audit certificates on **Base Sepolia** (`chainId = 84532`, `0x14a34`) with zero private keys and zero Web3 library bloat:
 
 - **Contracts:** SchemaRegistry `0x4200000000000000000000000000000000000020`, EAS `0x4200000000000000000000000000000000000021`.
-- **Canonical Schema & Deterministic `schemaUID`:** `bytes32 certificateSha256, string modelId, string auditStatus, string datasetSha256, uint64 auditedAtUnix, string policyVersion` -> `0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1` (`keccak256(abi.encodePacked(schema, 0x00..00, true))`).
+- **Canonical Schema & Deterministic `schemaUID`:** `bytes32 certificateSha256, string modelId, string auditStatus, string datasetSha256, uint64 auditedAtUnix, string policyVersion` -> [`0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1`](https://base-sepolia.easscan.org/schema/view/0x876a8ad34df22093efe2f18c1c2ac839a54053bca55e5b90c475e2c5d42dfbf1) (`keccak256(abi.encodePacked(schema, 0x00..00, true))`).
+- **Confirmed On-Chain 4h Real-Market Attestation (`exp4_honest_causal`, `REJECTED`):**
+  - **Attestation UID:** [`0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa`](https://base-sepolia.easscan.org/attestation/view/0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa) (EASScan)
+  - **Transaction Hash:** [`0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97`](https://sepolia.basescan.org/tx/0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97) (BaseScan)
+  - **Verified Record:** [`attestations/base_sepolia_real_market_4h.json`](attestations/base_sepolia_real_market_4h.json)
 - **2-Click Browser Signing:** Open the **Base Sepolia EAS** tab at https://bayrhea.github.io/pitgate/ to connect MetaMask (`window.ethereum` EIP-1193), verify/register the schema, and submit an on-chain attestation directly from your browser (strictly fail-closed on non-Base-Sepolia networks).
 - **CLI Preparation & Cold-Start Verifier:** Run `python scripts/prepare_eas_attestation.py --json` to generate deterministic `schemaUid`, `registerCalldata`, `attestCalldata`, and an unsigned EIP-712 Off-Chain v2 draft for `exp4_honest_causal` (no on-chain `attestationUid` is fabricated prior to wallet confirmation).
 
