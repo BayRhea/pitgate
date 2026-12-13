@@ -5,7 +5,14 @@
 It enforces strict Point-in-Time (`as_of_time`) data causality, combinatorial purged cross-validation (CPCV) + overfitting/calibration gates, and fail-closed LightGBM + C++ Clustered SHAP pre-filtering—delivering verifiable audit certificates and deterministic signal triage with **$0.00 runtime LLM cost**.
 
 > [!IMPORTANT]
-> **No Live Alpha / Not a Trading Bot:** PitGate is deterministic verification and pre-LLM triage middleware, not an automated trading bot or live execution engine. All passing validation figures reported for `planted_edge_sandbox` come from a **controlled synthetic validation sandbox** used exclusively to verify end-to-end Firewall approval, calibration, SHAP explainability, and serving integrity—not a claim of live-market alpha.
+> **No Live Alpha / Not a Trading Bot:** PitGate is deterministic verification and pre-LLM triage middleware, not an automated trading bot or live execution engine. All passing validation figures reported for `planted_edge_sandbox` come from a **controlled synthetic validation sandbox** used exclusively to verify end-to-end Firewall approval, calibration, SHAP explainability, and serving integrity—not a claim of live-market alpha. On real 4h Hyperliquid perpetuals ([REAL_MARKET_AUDIT.md](REAL_MARKET_AUDIT.md)), PitGate honestly **`REJECTED`** the causal baseline (`exp4_honest_causal`, `holdout_auc = 0.5172`, `holdout_sharpe = 0.00`).
+
+### Live Endpoints & Distribution (`v0.2.0`)
+
+- **Live Zero-LLM Dashboard:** https://bayrhea.github.io/pitgate/
+- **Live Modal REST API & MCP:** `https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run` (`POST /mcp` for Stateless Streamable HTTP MCP)
+- **PyPI Package:** `pip install pitgate` (https://pypi.org/project/pitgate/)
+- **MCP Registry Manifest:** [`server.json`](server.json) (`io.github.BayRhea/pitgate`, `v0.2.0`)
 
 ---
 
@@ -17,8 +24,9 @@ It enforces strict Point-in-Time (`as_of_time`) data causality, combinatorial pu
 | **Runtime LLM Cost** | **Zero-LLM Runtime (`$0.00`)** — enforced by CI AST guard across `src/` and `frontend/` |
 | **Serialization** | **Zero-Pickle** — LightGBM `.txt` model weights + pure JSON metadata/calibrator (`audit_certificate.json`) |
 | **Causality Lock** | **Mandatory `as_of_time` PIT Store** — DuckDB/Parquet UTC-microsecond isolation by `symbol` |
-| **Agent Protocol** | **Stateless Streamable HTTP `mcp==2.3.0`** — root-mounted at `POST /mcp` with 4 read-only tools |
-| **Verification Suite** | **27/27 Adversarial Tests** — leakage canary, CPCV integrity, red-team rejection, XAI & Zero-LLM guards |
+| **Agent Protocol** | **Stateless Streamable HTTP `mcp==2.3.0`** — root-mounted at `POST /mcp` with 4 read-only tools ([`server.json`](server.json)) |
+| **Strategy-Agnostic Audit** | **`pitgate audit-predictions` CLI & `POST /v1/audit-predictions`** — Purged CSCV PBO, DSR, ECE, Spiegelhalter Z, Average Uniqueness |
+| **Verification Suite** | **Adversarial & Contract Tests (`pytest -v`)** — leakage canary, CPCV integrity, red-team rejection, predictions audit, A/B & Zero-LLM guards |
 
 ---
 
@@ -40,22 +48,46 @@ flowchart LR
 
 ## 60-Second Quickstart
 
-### 1. Environment & Adversarial Test Suite
+### 1. Install or Run Adversarial Test Suite
 
 ```bash
+# Install from PyPI
+pip install pitgate
+
+# Or clone & run tests locally
 python3.11 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -e .
-
-# Run all 27 adversarial tests
 pytest -v
 ```
 
-### 2. Reproduce Benchmarks (Offline, Zero API Keys)
+### 2. Strategy-Agnostic Prediction Audit (CLI & REST)
+
+Audit any external model's timestamped CSV/Parquet predictions (`symbol`, `decision_time`, `as_of_time`, `exit_time`, `horizon`, `predicted_prob`, `y_true`, `net_return` or `gross_return`) with fail-closed exit codes (`0` = `APPROVED`, `2` = `REJECTED`):
+
+```bash
+pitgate audit-predictions \
+  --input predictions.parquet \
+  --output audit_certificate.json \
+  --model-id my-external-strategy \
+  --n-trials 20 \
+  --cost-bps 15.0
+```
+
+Or via REST (`POST /v1/audit-predictions`):
+
+```bash
+curl -sS -X POST "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/v1/audit-predictions" \
+  -H "Content-Type: application/json" \
+  -d '{"model_id":"my-external-strategy","n_trials":20,"cost_bps":15.0,"decision_threshold":0.5,"records":[...]}'
+```
+
+### 3. Reproduce Benchmarks (Offline, Zero API Keys)
 
 ```bash
 python benchmarks/run_all.py
+python benchmarks/trading_agents_ab.py
 ```
 
 ### 3. Build Demo Artifact & Launch FastAPI + Stateless MCP Server
@@ -114,6 +146,30 @@ All numbers below are directly verified in [BENCHMARK.md](BENCHMARK.md) via offl
 | `POST /v1/what-if` (1 symbol, `[p05, p95]` + flip thresholds) | 29.59 ms | 37.86 ms | Bounded sensitivity | **`$0.00` (0%)** |
 | **Downstream LLM Filter Rate** (threshold `0.65`) | — | — | **72.8% filtered** (`131/180`) & **72.8% cost reduction** (`$120.00` -> `$32.67` / 10k scans) | **`$0.00` (0%)** |
 
+### Real-Market Audit: Hyperliquid 4h Perpetuals ([REAL_MARKET_AUDIT.md](REAL_MARKET_AUDIT.md))
+
+Audited on **24,990** live-fetched closed `4h` bars across 5 Hyperliquid perpetuals (`ARB`, `AVAX`, `BTC`, `ETH`, `SOL`, `2024-09-01` → `2026-12-13` UTC, `cost_bps = 15.0`, locked `specs/audit_policy.yaml`):
+
+| Experiment | Verdict | Causality | Holdout AUC | Holdout Sharpe | PBO | DSR | ECE |
+| --- | :---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| `exp1_future_leakage` (Next-bar leak) | **`REJECTED`** | `False` | `0.8420` | `21.03` | `0.000` | `1.000` | `0.020` |
+| `exp2_global_scaler` (Full-sample scaler) | **`REJECTED`** | `False` | `0.5164` | `0.00` | `0.756` | `0.000` | `0.023` |
+| `exp3_overoptimized_noise` (Causal noise) | **`REJECTED`** | `True` | `0.5021` | `0.00` | `0.800` | `0.000` | `0.024` |
+| `exp4_honest_causal` (Causal baseline) | **`REJECTED`** | `True` | `0.5172` | `0.00` | `0.800` | `0.000` | `0.023` |
+
+> PitGate caught both leakage experiments via its causality canary and **honestly rejected** the causal real-market baseline (`exp4_honest_causal`) because modest raw discrimination did not survive 15 bps round-trip costs. We do not loosen policy thresholds or claim unmeasured alpha.
+
+### TradingAgents-Style 3-Configuration A/B Comparison ([TRADING_AGENTS_AB.md](TRADING_AGENTS_AB.md))
+
+Deterministic offline comparison (`$0.00` runtime LLM cost) measuring real PitGate verdicts, pass rates (`tau = 0.65`), and CPU latencies while modeling a 15-call multi-agent debate loop under conservative December 2026 Budget (`$0.30/$1.20` per 1M) and Frontier (`$3.00/$15.00` per 1M) tariffs:
+
+| Scenario & Domain | Firewall Status | Config A (Naive 15-Call) | Config B (Heuristic Guard) | Config C (PitGate Fail-Closed) | Config C Call Reduction |
+| --- | :---: | ---: | ---: | ---: | ---: |
+| `redteam_lookahead_leak` (Synthetic Red-Team) | `REJECTED` | 2,700 calls | 1,230 calls (unblocked) | **0 calls** | **100.0%** |
+| `external_uncalibrated_predictions` (`audit_predictions`) | `REJECTED` | 2,700 calls | 1,530 calls (unblocked) | **0 calls** | **100.0%** |
+| `planted_edge_sandbox` (Synthetic Sandbox, `tau=0.65`) | `APPROVED` | 2,700 calls (`$32.80` Frontier) | 1,485 calls (`$18.04` Frontier) | **735 calls (`$7.61` Frontier)** | **72.8%** (`76.8%` cost) |
+| `real_market_4h_exp4_honest_causal` (Real Market, 300 dec.) | `REJECTED` | 4,500 calls (`$54.67` Frontier) | 2,250 calls (`$27.34` Frontier) | **0 calls (`$0.00`)** | **100.0%** |
+
 ---
 
 ## REST API & Read-Only MCP Surface
@@ -128,6 +184,7 @@ The FastAPI server (`pitgate.serving.modal_app:app`) mounts Stateless Streamable
 | `GET /v1/certificate` | Returns the active SHA-256 signed `AuditCertificate` (HTTP 503 if fail-closed) |
 | `POST /v1/scan` | Scores requested symbols strictly as of `as_of_time`, filters below threshold, and attaches C++ Clustered SHAP |
 | `POST /v1/what-if` | Evaluates `[p05, p95]`-bounded feature overrides and nearest single-feature decision flip thresholds |
+| `POST /v1/audit-predictions` | Strategy-agnostic audit of external timestamped predictions returning a signed `AuditCertificate` |
 
 ### MCP Tools (`POST /mcp`, Read-Only)
 

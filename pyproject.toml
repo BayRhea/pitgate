@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pitgate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic Overfitting Firewall & Explainable Pre-LLM Funnel for Autonomous AI & DeFi Agents."
 readme = "README.md"
 license = { text = "MIT" }

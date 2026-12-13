@@ -12,7 +12,7 @@
 - **Task 5B (GitHub Pages + PyPI OIDC + Wheel Fix + PR #5):** DONE (merged to `main` via PR #5)
 - **Hotfix (Modal Runtime Root + Live API URL + Light-Theme Contrast):** DONE (4/4 live Modal smoke tests passed)
 - **Task 6A & 6B (Real-Market 4H Hyperliquid Audit, Rate-Limit Backoff, `REAL_MARKET_AUDIT.md` & PR #7):** DONE (merged to `main` via PR #7)
-- **Task 7A (Strategy-Agnostic `pitgate audit-predictions` CLI, `POST /v1/audit-predictions`, Purged CSCV PBO & Average Uniqueness):** DONE (local commit on `feat/task-7-audit-predictions-and-ab`; 50/50 pytest passed in 23.8s, 0 LLM/pickle violations)
+- **Task 7A & 7B (Strategy-Agnostic `audit-predictions`, TradingAgents A/B, Official MCP `server.json`, `v0.2.0` & PR #8):** DONE (PR #8 opened from `feat/task-7-audit-predictions-and-ab`; 52/52 pytest passed in 37.4s, 0 LLM/pickle violations)
   - **Live Modal API / MCP:** `https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run` (`max_containers=2`, `scaledown_window=60`)
   - **GitHub Pages Dashboard:** `https://bayrhea.github.io/pitgate/`
   - **PyPI Package:** `https://pypi.org/project/pitgate/`
