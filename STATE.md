@@ -9,3 +9,4 @@
 - **Task 4A (Zero-LLM Frontend Dashboard SPA):** DONE (merged to `main`)
 - **Task 4B (Flagship README, Frontend Build CI, PR #4):** DONE (merged to `main`)
 - **Task 5A (Modal Production Guards + WebCrypto SHA-256 Verifier):** DONE (committed locally on `feat/task-5-live-deploy-webcrypto-pypi`)
+- **Task 5B (GitHub Pages + PyPI OIDC + Wheel Fix + PR #5):** DONE (PR #5 opened from `feat/task-5-live-deploy-webcrypto-pypi`)
