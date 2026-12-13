@@ -68,6 +68,7 @@ include-package-data = true
 package-dir = { "" = "src", "specs" = "specs" }
 packages = [
     "pitgate",
+    "pitgate.attestation",
     "pitgate.core",
     "pitgate.firewall",
     "pitgate.funnel",
