@@ -50,9 +50,14 @@ jobs:
             sleep 0.5
           done
 
-          # Verify bridge and site-actions endpoints are served with CORS
-          for path in /agent-manifest.json /pitgate.network.json /links.json /agent-mcp.json /site-actions.js /bridge/action-bridge.html /bridge/bridge-actions.js; do
+          # Verify official public OAW discovery files are served HTTP 200 with CORS
+          for path in /agent-manifest.json /pitgate.network.json /links.json /agent-mcp.json /.well-known/nsdeploy.json /.well-known/nsdeploy-agent.json; do
             curl -fsSI "http://127.0.0.1:4173${path}" | grep -i "access-control-allow-origin" > /dev/null
+          done
+
+          # Verify site-actions and action-bridge assets are served HTTP 200 (same-origin/iframe assets)
+          for path in /site-actions.js /bridge/action-bridge.html /bridge/agent-manifest.json /bridge/bridge-actions.js; do
+            curl -fsSI "http://127.0.0.1:4173${path}" > /dev/null
           done
 
           # Run Doorframe CLI in JSON mode and summarize every check
