@@ -32,7 +32,31 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def _resolve_repo_root(file_path: Path | None = None) -> Path:
+    """Resolve repository root safely even when mounted at `/root/modal_app.py`."""
+    resolved = (file_path if file_path is not None else Path(__file__)).resolve()
+    for candidate in (resolved.parent, *resolved.parents):
+        if _safe_exists(candidate / "specs" / "audit_policy.yaml") or _safe_exists(
+            candidate / "pyproject.toml"
+        ):
+            return candidate
+    env_root = os.environ.get("PITGATE_REPO_ROOT")
+    if env_root:
+        return Path(env_root)
+    modal_root = Path("/root/pitgate")
+    if _safe_exists(modal_root):
+        return modal_root
+    return resolved.parent
+
+
+_REPO_ROOT = _resolve_repo_root()
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
