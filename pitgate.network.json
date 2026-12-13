@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0.0",
+  "protocol": "open-agentic-web/doorframe",
+  "id": "io.github.BayRhea/pitgate",
+  "name": "pitgate",
+  "title": "PitGate — Deterministic Overfitting Firewall & Pre-LLM Funnel",
+  "version": "0.2.0",
+  "description": "Deterministic Overfitting Firewall & Explainable Pre-LLM Middleware for Autonomous Quant & DeFi Agents. Enforces Point-in-Time causality, CPCV + PBO/DSR/calibration gates, and C++ Clustered SHAP pre-filtering with $0.00 runtime LLM cost.",
+  "homepage": "https://bayrhea.github.io/pitgate/",
+  "repository": "https://github.com/BayRhea/pitgate",
+  "package": {
+    "registry": "pypi",
+    "name": "pitgate",
+    "version": "0.2.0"
+  },
+  "runtime": {
+    "module": "runtime.agent_runtime",
+    "class": "PitGateAgentRuntime",
+    "deterministic": true,
+    "llm_required": false,
+    "server_llm_cost_usd": 0.0,
+    "byo_llm_supported": true,
+    "fail_closed": true
+  },
+  "bridge": {
+    "module": "bridge.oaw_bridge",
+    "class": "PitGateOAWBridge",
+    "protocols": ["mcp-streamable-http", "rest-json"],
+    "rate_limit_per_minute": 60,
+    "certificate_verification": "sha256-fail-closed"
+  },
+  "endpoints": {
+    "api_base_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run",
+    "mcp_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp",
+    "healthz_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/healthz",
+    "certificate_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/v1/certificate",
+    "scan_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/v1/scan",
+    "what_if_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/v1/what-if",
+    "audit_predictions_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/v1/audit-predictions",
+    "dashboard_url": "https://bayrhea.github.io/pitgate/"
+  },
+  "discovery": {
+    "well_known_agent_manifest": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/.well-known/agent-manifest.json",
+    "well_known_agent_card": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/.well-known/agent-card.json",
+    "well_known_mcp": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/.well-known/mcp.json",
+    "pages_well_known_agent_manifest": "https://bayrhea.github.io/pitgate/.well-known/agent-manifest.json",
+    "pages_well_known_agent_card": "https://bayrhea.github.io/pitgate/.well-known/agent-card.json",
+    "pages_well_known_mcp": "https://bayrhea.github.io/pitgate/.well-known/mcp.json"
+  },
+  "capabilities": {
+    "read_only_mcp_tools": [
+      "pitgate_get_certificate",
+      "pitgate_scan",
+      "pitgate_what_if",
+      "pitgate_get_schema"
+    ],
+    "strategy_agnostic_audit": true,
+    "point_in_time_enforced": true,
+    "zero_pickle": true,
+    "zero_server_llm": true
+  }
+}

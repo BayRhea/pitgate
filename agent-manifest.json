@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0.0",
+  "id": "io.github.BayRhea/pitgate",
+  "name": "pitgate",
+  "title": "PitGate — Deterministic Overfitting Firewall & Pre-LLM Funnel",
+  "version": "0.2.0",
+  "description": "Deterministic Overfitting Firewall & Explainable Pre-LLM Middleware for Autonomous Quant & DeFi Agents. Enforces Point-in-Time causality, CPCV + PBO/DSR/calibration gates, and C++ Clustered SHAP pre-filtering with $0.00 runtime LLM cost.",
+  "website_url": "https://bayrhea.github.io/pitgate/",
+  "repository_url": "https://github.com/BayRhea/pitgate",
+  "api_base_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run",
+  "mcp_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp",
+  "pricing": {
+    "server_llm_cost_usd": 0.0,
+    "model": "free-deterministic-public-api",
+    "byo_llm_optional": true
+  },
+  "trust": {
+    "deterministic": true,
+    "fail_closed": true,
+    "zero_server_llm": true,
+    "zero_pickle": true,
+    "point_in_time_mandatory": true,
+    "certificate_algorithm": "SHA-256"
+  },
+  "interfaces": {
+    "mcp": {
+      "transport": "streamable-http",
+      "stateless": true,
+      "url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp",
+      "manifest_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/.well-known/mcp.json",
+      "tools": [
+        {
+          "name": "pitgate_get_certificate",
+          "read_only": true,
+          "description": "Return the SHA-256 signed AuditCertificate for the active APPROVED model."
+        },
+        {
+          "name": "pitgate_scan",
+          "read_only": true,
+          "description": "Run a strictly Point-in-Time Pre-LLM Funnel scan for one or more symbols at an explicit UTC ISO-8601 as_of_time."
+        },
+        {
+          "name": "pitgate_what_if",
+          "read_only": true,
+          "description": "Evaluate [p05, p95]-bounded feature overrides and closest single-feature decision flip thresholds at an explicit UTC ISO-8601 as_of_time."
+        },
+        {
+          "name": "pitgate_get_schema",
+          "read_only": true,
+          "description": "Return the canonical 24-feature schema hash, 4 economic clusters, and active dev [p05, p95] bounds."
+        }
+      ]
+    },
+    "rest": {
+      "base_url": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run",
+      "endpoints": [
+        { "method": "GET", "path": "/healthz", "read_only": true },
+        { "method": "GET", "path": "/v1/certificate", "read_only": true },
+        { "method": "POST", "path": "/v1/scan", "read_only": true },
+        { "method": "POST", "path": "/v1/what-if", "read_only": true },
+        { "method": "POST", "path": "/v1/audit-predictions", "read_only": true }
+      ]
+    }
+  },
+  "discovery": {
+    "network_manifest": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/pitgate.network.json",
+    "agent_card": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/.well-known/agent-card.json",
+    "mcp_manifest": "https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/.well-known/mcp.json"
+  }
+}
