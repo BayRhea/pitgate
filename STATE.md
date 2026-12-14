@@ -1,6 +1,6 @@
 # STATE.md — PitGate Build State
 
-- **Active Branch:** `feat/task-11-hardening-and-mcp-registry`
+- **Active Branch:** `chore/task-12-storefront-and-mcp-registry`
 - **Task 1 (Foundation & PIT Store):** DONE (merged to `main`)
 - **Task 2A (Core Features, Regime, Labeling & Sandbox Generators):** DONE (merged to `main`)
 - **Task 2B (Overfitting Firewall: CPCV, Calibrator, Metrics, Gate + Tests):** DONE (merged to `main`)
@@ -17,7 +17,8 @@
 - **Task 9A & 9B (Base Sepolia `$0` EAS Pure-Python Keccak-256 + Calldata Builder, Cold-Start Verifier, 2-Click EIP-1193 Browser EAS Panel & PR #10):** DONE (merged to `main` via PR #10 `a6c16ae`)
 - **Task 9C (Confirmed On-Chain Base Sepolia EAS Record, Offline Parity Test, Live Dashboard Badge & Proof Card, Docs & PR #11 — v0.2 Engineering Sprint Complete):** DONE (merged to `main` via PR #11 `53ddb6f`; `attestationUid: 0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa`, `txHash: 0x03543b6b821cc61915c8c6d727ac0a46684fdfb6e6d277beee345ecb9b823b97`)
 - **Task 10A (Open Agentic Web MVP Profile 0.3 Browser Bundle, Doorframe Conformance, Action Bridge, `ByoLlmPanel` Rejected-Certificate Explainer UX, Node 22 `oaw_verify.yml` & PR #12):** DONE (merged to `main` via PR #12 `c8c80b6`; live `https://bayrhea.github.io/pitgate/` verified **26/26 Pass, 0 Fail, 0 Warn** on external Doorframe validator)
-- **Task 11 (Pre-Freeze Hardening: DSR/Canonical JSON `allow_nan=False`, `n_trials`/`K_eff` Advisories, EAS Word-1 Strict Match & Trust Boundary, Modal 1 MiB Body/Column/Proxy Hardening, Official MCP Registry & PR #13):** READY FOR PR #13 (`feat/task-11-hardening-and-mcp-registry`)
+- **Task 11 (Pre-Freeze Hardening: DSR/Canonical JSON `allow_nan=False`, `n_trials`/`K_eff` Advisories, EAS Word-1 Strict Match & Trust Boundary, Modal 1 MiB Body/Column/Proxy Hardening, Official MCP Registry & PR #13):** DONE (merged to `main` via PR #13 `9ce8fd0`)
+- **Task 12 (Storefront Polish, `frontend/index.html` Meta/`<noscript>`, Remote-Only Official MCP Registry OIDC Publish Workflow & PR #14):** READY FOR PR #14 (`chore/task-12-storefront-and-mcp-registry`)
   - **Live Modal API / MCP:** `https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run` (`max_containers=2`, `scaledown_window=60`)
   - **GitHub Pages Dashboard:** `https://bayrhea.github.io/pitgate/`
   - **PyPI Package:** `https://pypi.org/project/pitgate/`
