@@ -1,0 +1,67 @@
+name: Publish to Official MCP Registry (OIDC)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate remote-only server.json without publishing to the registry"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish-mcp-registry:
+    name: Validate & Publish Remote-Only MCP Manifest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install and verify mcp-publisher CLI (linux_amd64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_BIN="$(mktemp -d)"
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" -o "${TMP_BIN}/mcp-publisher.tar.gz"
+          tar -xzf "${TMP_BIN}/mcp-publisher.tar.gz" -C "${TMP_BIN}"
+          test -x "${TMP_BIN}/mcp-publisher"
+          sudo mv "${TMP_BIN}/mcp-publisher" /usr/local/bin/mcp-publisher
+          rm -rf "${TMP_BIN}"
+          mcp-publisher --help >/dev/null
+
+      - name: Prepare remote-only server.json, validate, and publish
+        shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "${WORK_DIR}"' EXIT
+
+          python3 - "${PWD}/server.json" "${WORK_DIR}/server.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          src = Path(sys.argv[1])
+          dst = Path(sys.argv[2])
+          manifest = json.loads(src.read_text(encoding="utf-8"))
+          manifest.pop("packages", None)
+          remotes = manifest.get("remotes") or []
+          assert remotes and remotes[0].get("type") == "streamable-http", "Missing streamable-http remote"
+          dst.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+
+          cd "${WORK_DIR}"
+          mcp-publisher validate
+
+          if [ "${DRY_RUN}" != "true" ]; then
+            mcp-publisher login github-oidc
+            mcp-publisher publish
+          else
+            echo "Dry-run enabled: skipped login and publish."
+          fi

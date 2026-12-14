@@ -1,9 +1,14 @@
 <!-- mcp-name: io.github.BayRhea/pitgate -->
 # PitGate
 
-**PitGate** is a **Deterministic Overfitting Firewall & Explainable Pre-LLM Middleware for Autonomous Quant & DeFi Agents**.
+[![CI Adversarial Tests](https://github.com/BayRhea/pitgate/actions/workflows/ci_adversarial_tests.yml/badge.svg?branch=main)](https://github.com/BayRhea/pitgate/actions/workflows/ci_adversarial_tests.yml)
+[![PyPI pitgate](https://img.shields.io/pypi/v/pitgate?label=PyPI%20pitgate)](https://pypi.org/project/pitgate/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Doorframe OAW](https://img.shields.io/badge/Doorframe%20OAW-26%2F26%20Pass-brightgreen)](https://bayrhea.github.io/pitgate/)
 
-It enforces strict Point-in-Time (`as_of_time`) data causality, combinatorial purged cross-validation (CPCV) + overfitting/calibration gates, and fail-closed LightGBM + C++ Clustered SHAP pre-filtering—delivering verifiable audit certificates and deterministic signal triage with **$0.00 runtime LLM cost**.
+**PitGate** is a **Deterministic Overfitting Firewall & Explainable Pre-LLM Middleware for Autonomous Quant & DeFi Agents** (`$0.00` runtime LLM cost).
+
+It catches **3/3 (100%)** red-team leakage/overfitting traps, enforces honest **`REJECTED`** protection on **24,990** real Hyperliquid 4h bars anchored on-chain via [Base Sepolia EAS](https://base-sepolia.easscan.org/attestation/view/0xfb081c345909f53af96c16c41b70355f20597fbf158e040c187e3161819b1eaa), and cuts downstream LLM debate calls by **72.8%** (`58.28 ms` p50 CPU pre-filter) in a controlled synthetic sandbox—via strict Point-in-Time (`as_of_time`) causality, purged CPCV, and fail-closed LightGBM + C++ Clustered SHAP triage.
 
 > [!IMPORTANT]
 > **No Live Alpha / Not a Trading Bot:** PitGate is deterministic verification and pre-LLM triage middleware, not an automated trading bot or live execution engine. All passing validation figures reported for `planted_edge_sandbox` come from a **controlled synthetic validation sandbox** used exclusively to verify end-to-end Firewall approval, calibration, SHAP explainability, and serving integrity—not a claim of live-market alpha. On real 4h Hyperliquid perpetuals ([REAL_MARKET_AUDIT.md](REAL_MARKET_AUDIT.md)), PitGate honestly **`REJECTED`** the causal baseline (`exp4_honest_causal`, `holdout_auc = 0.5172`, `holdout_sharpe = 0.00`).
@@ -11,7 +16,9 @@ It enforces strict Point-in-Time (`as_of_time`) data causality, combinatorial pu
 ### Live Endpoints & Distribution (`v0.2.0`)
 
 - **Live Zero-LLM Dashboard:** https://bayrhea.github.io/pitgate/
-- **Live Modal REST API & MCP:** `https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run` (`POST /mcp` for Stateless Streamable HTTP MCP)
+- **Live Modal API Docs (Swagger UI):** https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/docs
+- **Live Health Check (`/healthz`):** https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/healthz
+- **Stateless Streamable HTTP MCP:** `POST https://yildirimburak706--pitgate-serving-modal-asgi-app.us-east.modal.run/mcp`
 - **PyPI Package:** `pip install pitgate` (https://pypi.org/project/pitgate/)
 - **MCP Registry Manifest:** [`server.json`](server.json) (`io.github.BayRhea/pitgate`, `v0.2.0`)
 
